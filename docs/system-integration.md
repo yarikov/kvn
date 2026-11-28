@@ -81,8 +81,13 @@ authentication prompt:
 - `org.freedesktop.resolve1.set-dns-servers`
 - `org.freedesktop.resolve1.set-domains`
 - `org.freedesktop.resolve1.set-default-route`
+- `org.freedesktop.resolve1.set-dns-over-tls`, which sing-box uses to turn
+  off DNS-over-TLS on the tunnel interface during setup
 - `org.freedesktop.resolve1.revert`, which sing-box uses when it stops to
   reset the tunnel interface's DNS settings
+- `org.freedesktop.resolve1.flush-caches`, which lets sing-box clear the
+  system-wide DNS cache after DNS or network changes. The doctor and
+  auto-connect checks verify this permission when polkit lists the action.
 
 No NetworkManager actions are granted. This authorization is group-wide and is
 not restricted to the kvn process. After being added to `kvn-tui`, reboot
