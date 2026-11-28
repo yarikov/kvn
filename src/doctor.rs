@@ -12,10 +12,14 @@ use crate::onboarding::{IntegrationSetup, SetupState};
 
 const MIN_SINGBOX_VERSION: (u64, u64, u64) = (1, 14, 0);
 const LEGACY_AUR_PACKAGE_LICENSE: &str = "usr/share/licenses/kvn-tui-bin/LICENSE";
-const POLKIT_DNS_ACTIONS: [&str; 3] = [
+const FLUSH_CACHES_ACTION: &str = "org.freedesktop.resolve1.flush-caches";
+const POLKIT_DNS_ACTIONS: [&str; 6] = [
     "org.freedesktop.resolve1.set-dns-servers",
     "org.freedesktop.resolve1.set-domains",
     "org.freedesktop.resolve1.set-default-route",
+    "org.freedesktop.resolve1.set-dns-over-tls",
+    "org.freedesktop.resolve1.revert",
+    FLUSH_CACHES_ACTION,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -562,11 +566,36 @@ fn polkit_status() -> PolkitStatus {
     polkit_status_for(crate::services::killswitch::integration_group_status())
 }
 
+fn polkit_action_registered(action: &str) -> Result<bool> {
+    let output = Command::new("pkaction").output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "{}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(String::from_utf8(output.stdout)?
+        .lines()
+        .any(|id| id == action))
+}
+
 fn polkit_status_for(group: Option<crate::services::killswitch::IntegrationGroup>) -> PolkitStatus {
     let Some(identity) = polkit_process_identity() else {
         return PolkitStatus::IdentityUnknown;
     };
     for action in POLKIT_DNS_ACTIONS {
+        if action == FLUSH_CACHES_ACTION {
+            match polkit_action_registered(action) {
+                Ok(false) => continue,
+                Ok(true) => {}
+                Err(error) => {
+                    return PolkitStatus::CheckFailed {
+                        action,
+                        error: format!("pkaction: {error}"),
+                    };
+                }
+            }
+        }
         let output = Command::new("pkcheck")
             .args(["--action-id", action, "--process", &identity])
             .output();
@@ -1294,6 +1323,11 @@ mod tests {
         let root = current_polkit_root();
         let check_polkit = || check_polkit(root.path());
 
+        executable(
+            dir.path(),
+            "pkaction",
+            "echo org.freedesktop.resolve1.flush-caches",
+        );
         executable(dir.path(), "pkcheck", "exit 0");
         assert_eq!(check_polkit().level, Level::Pass);
         executable(dir.path(), "pkcheck", "exit 2");
@@ -1305,6 +1339,41 @@ mod tests {
         );
         executable(dir.path(), "pkcheck", "echo unavailable >&2; exit 127");
         assert_eq!(check_polkit().level, Level::Warning);
+    }
+
+    #[test]
+    fn polkit_checks_dns_over_tls_revert_and_registered_cache_flush() {
+        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _path = EnvGuard::set("PATH", dir.path());
+        let revert = "org.freedesktop.resolve1.revert";
+        executable(
+            dir.path(),
+            "pkaction",
+            &format!("echo {FLUSH_CACHES_ACTION}"),
+        );
+        for action in [
+            "org.freedesktop.resolve1.set-dns-over-tls",
+            revert,
+            FLUSH_CACHES_ACTION,
+        ] {
+            executable(
+                dir.path(),
+                "pkcheck",
+                &format!(r#"[ "$2" != "{action}" ] || exit 2"#),
+            );
+            assert_eq!(polkit_status_for(None), PolkitStatus::Denied { action });
+        }
+        executable(dir.path(), "pkaction", &format!("echo {revert}"));
+        assert_eq!(polkit_status_for(None), PolkitStatus::Ready);
+        executable(dir.path(), "pkaction", "echo unavailable >&2; exit 1");
+        assert!(matches!(
+            polkit_status_for(None),
+            PolkitStatus::CheckFailed {
+                action: FLUSH_CACHES_ACTION,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1593,6 +1662,11 @@ mod tests {
             "echo \"$1 cap_net_admin,cap_net_raw=ep\"",
         );
         executable(bin.path(), "systemctl", "echo disabled; exit 1");
+        executable(
+            bin.path(),
+            "pkaction",
+            "echo org.freedesktop.resolve1.flush-caches",
+        );
         executable(bin.path(), "pkcheck", "exit 0");
         executable(bin.path(), "wl-paste", "exit 0");
         executable(bin.path(), "wl-copy", "exit 0");

@@ -36,7 +36,7 @@ RULE_TMP="$(mktemp)"
 trap 'rm -f "$RULE_TMP"' EXIT
 printf '%s' "$RULE_SOURCE" >"$RULE_TMP"
 
-RULE_MESSAGE="Installed $RULE_FILE with four systemd-resolved permissions."
+RULE_MESSAGE="Installed $RULE_FILE."
 if [[ "$REFRESH" != "1" && -f "$RULE_FILE" && ! -L "$RULE_FILE" ]] &&
     cmp -s -- "$RULE_TMP" "$RULE_FILE" &&
     [[ "$(stat -c '%u:%g:%a' -- "$RULE_FILE")" == "0:0:644" ]]; then
