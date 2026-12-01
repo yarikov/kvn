@@ -94,7 +94,8 @@ if [[ -f "$plugin_dir/manifest.json" ]] && command -v omarchy-shell >/dev/null 2
     exit 0
   fi
 fi
-exec omarchy-launch-or-focus-tui --app-id=org.omarchy.kvn-tui kvn
+exec omarchy-launch-or-focus '(yarikov[.]kvn|org[.]omarchy[.]kvn-tui)' \
+  "omarchy-launch-terminal --app-id=yarikov.kvn --title=kvn -e kvn"
 EOF
   chmod 0755 "$tmp"
   replace_if_changed "$tmp" "$launcher"
@@ -113,10 +114,11 @@ Type=Application
 Name=kvn
 GenericName=VPN Client
 Comment=Terminal VPN client powered by sing-box
-Exec=omarchy-launch-or-focus-tui --app-id=org.omarchy.kvn-tui kvn
+Exec=omarchy-launch-or-focus "(yarikov[.]kvn|org[.]omarchy[.]kvn-tui)" "omarchy-launch-terminal --app-id=yarikov.kvn --title=kvn -e kvn"
 TryExec=kvn
 Terminal=false
 Icon=kvn-tui
+StartupWMClass=yarikov.kvn
 Categories=Network;Utility;
 Keywords=kvn;kvn-tui;VPN;TUI;Terminal;sing-box;
 StartupNotify=false
@@ -171,6 +173,38 @@ append_marker_block() {
   tmp=$(mktemp "${file}.tmp.XXXXXX")
   cp -- "$file" "$tmp"
   printf '\n%s\n' "$block" >>"$tmp"
+  replace_if_changed "$tmp" "$file"
+}
+
+install_window_rule() {
+  local file="$1" block tmp
+  local begin='-- kvn-tui window rule: begin' end='-- kvn-tui window rule: end'
+  local legacy_match='^org\\.omarchy\\.kvn-tui$'
+  local window_match='^(yarikov\\.kvn|org\\.omarchy\\.kvn-tui)$'
+  if ! grep -Fxq -- "$begin" "$file"; then
+    printf -v block '%s\n%s\n%s\n%s' "$begin" \
+      '-- Float, center, and size kvn like other Omarchy TUIs.' \
+      "o.window(\"$window_match\", { tag = \"+floating-window\" })" "$end"
+    append_marker_block "$file" "window rule" "$block"
+    return
+  fi
+
+  tmp=$(mktemp "${file}.tmp.XXXXXX")
+  if ! KVN_LEGACY_WINDOW_MATCH="$legacy_match" KVN_WINDOW_MATCH="$window_match" \
+    awk -v begin="$begin" -v end="$end" '
+      $0 == begin { if (managed) exit 2; managed = 1 }
+      $0 == end { if (!managed) exit 2; managed = 0 }
+      managed && (start = index($0, ENVIRON["KVN_LEGACY_WINDOW_MATCH"])) {
+        $0 = substr($0, 1, start - 1) ENVIRON["KVN_WINDOW_MATCH"] \
+             substr($0, start + length(ENVIRON["KVN_LEGACY_WINDOW_MATCH"]))
+      }
+      { print }
+      END { if (managed) exit 2 }
+    ' "$file" >"$tmp"; then
+    rm -- "$tmp"
+    echo "Error: $file has unpaired kvn window rule markers." >&2
+    return 1
+  fi
   replace_if_changed "$tmp" "$file"
 }
 
@@ -358,7 +392,6 @@ EOF
     fi
   fi
 
-  install_launcher
   install_app_icon
   install_desktop_entry
 
@@ -408,10 +441,7 @@ EOF
     fi
   fi
 
-  append_marker_block "$hypr_main" "window rule" '-- kvn-tui window rule: begin
--- Float, center, and size kvn like other Omarchy TUIs.
-o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
--- kvn-tui window rule: end'
+  install_window_rule "$hypr_main"
 
   if command -v hyprctl >/dev/null 2>&1; then
     local before_errors after_errors
@@ -434,6 +464,7 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
     fi
   fi
 
+  install_launcher
   V4_TRANSACTION_ACTIVE=0
   rm -rf -- "$V4_TRANSACTION_DIR"
   trap - EXIT

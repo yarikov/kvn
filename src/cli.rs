@@ -1912,24 +1912,30 @@ esac
         assert!(bindings.contains("omarchy-launch-kvn-tui"));
         let rules = fs::read_to_string(hypr.join("hyprland.lua")).unwrap();
         assert_eq!(rules.matches("-- kvn-tui window rule: begin").count(), 1);
-        assert!(rules.contains(r#"o.window("^org\\.omarchy\\.kvn-tui$""#));
+        assert!(rules.contains(r#"o.window("^(yarikov\\.kvn|org\\.omarchy\\.kvn-tui)$""#));
 
         let launcher = fs::read_to_string(home.join(".local/bin/omarchy-launch-kvn-tui")).unwrap();
         assert!(launcher.contains("omarchy/plugins/yarikov.omakvn"));
         assert!(launcher.contains("$plugin_dir/manifest.json"));
         assert!(launcher.contains("omarchy-shell shell summon yarikov.omakvn '{}'"));
-        assert!(launcher.contains("omarchy-launch-or-focus-tui"));
-        assert!(launcher.contains("--app-id=org.omarchy.kvn-tui"));
+        let window_pattern = "(yarikov[.]kvn|org[.]omarchy[.]kvn-tui)";
+        let terminal_launch =
+            r#""omarchy-launch-terminal --app-id=yarikov.kvn --title=kvn -e kvn""#;
+        assert!(launcher.contains(&format!("omarchy-launch-or-focus '{window_pattern}'")));
+        assert!(launcher.contains(terminal_launch));
         let desktop_entry =
             fs::read_to_string(home.join(".local/share/applications/kvn-tui.desktop")).unwrap();
+        assert!(desktop_entry.contains(&format!(
+            r#"Exec=omarchy-launch-or-focus "{window_pattern}" {terminal_launch}"#
+        )));
         for expected in [
             "Type=Application",
             "Name=kvn",
             "GenericName=VPN Client",
-            "Exec=omarchy-launch-or-focus-tui --app-id=org.omarchy.kvn-tui kvn",
             "TryExec=kvn",
             "Terminal=false",
             "Icon=kvn-tui",
+            "StartupWMClass=yarikov.kvn",
             "Categories=Network;Utility;",
             "Keywords=kvn;kvn-tui;VPN;TUI;Terminal;sing-box;",
         ] {
@@ -1999,6 +2005,36 @@ esac
         let contents = fs::read_to_string(&launcher).unwrap();
         assert!(contents.contains("omarchy-shell shell summon yarikov.omakvn '{}'"));
         assert_eq!(backup_files(&launcher).len(), 1);
+    }
+
+    #[test]
+    fn omarchy_v4_installer_migrates_the_managed_window_rule_in_place() {
+        let (root, home) = installer_fixture(4);
+        write_omarchy_v4_config(&home);
+        let rules = home.join(".config/hypr/hyprland.lua");
+        let legacy_pattern = r"^org\\.omarchy\\.kvn-tui$";
+        let window_pattern = r"^(yarikov\\.kvn|org\\.omarchy\\.kvn-tui)$";
+        let custom_rule = format!(r#"o.window("{legacy_pattern}", {{ opacity = "1.0" }})"#);
+        let managed_rule =
+            format!(r#"o.window("{legacy_pattern}", {{ tag = "+floating-window" }})"#);
+        let original = format!(
+            "{custom_rule}\n-- kvn-tui window rule: begin\n{managed_rule}\n-- kvn-tui window rule: end\n"
+        );
+        fs::write(&rules, &original).unwrap();
+
+        assert_success(&run_installer(&root, &home, "n\n"));
+        assert_success(&run_installer(&root, &home, "n\n"));
+
+        assert_eq!(
+            fs::read_to_string(&rules).unwrap(),
+            original.replace(
+                &managed_rule,
+                &managed_rule.replace(legacy_pattern, window_pattern)
+            )
+        );
+        let backups = backup_files(&rules);
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read_to_string(&backups[0]).unwrap(), original);
     }
 
     #[test]
