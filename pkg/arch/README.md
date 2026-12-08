@@ -1,8 +1,11 @@
 # Arch Linux Build
 
-Local PKGBUILD for building `kvn` from source.
+Local PKGBUILD for building `kvn` from source on Arch Linux (`x86_64`) and Arch
+Linux ARM (`aarch64`).
 
 ## Build & Install
+
+Install `base-devel` before running `makepkg`.
 
 ```bash
 cd pkg/arch
@@ -11,7 +14,7 @@ makepkg -si
 
 ## Dependencies
 
-Build: `rust`, `cargo`.
+Building requires Rust 1.98 or newer with Cargo.
 
 Runtime:
 
