@@ -16,22 +16,16 @@ curl -fsSL "https://github.com/yarikov/kvn/releases/download/v${VERSION}/checksu
 
 update_package() {
     local package="$1" asset="$2" pkgdesc_suffix="$3"
-    local tarball="${asset}-${VERSION}-x86_64-linux.tar.gz"
-    local sha256
-    sha256=$(awk -v tarball="$tarball" '$2 == tarball { print $1 }' "$TMPDIR/checksums.txt")
-    [[ -n "$sha256" ]] || { echo "No checksum for $tarball" >&2; exit 1; }
+
+    # Generate PKGBUILD from template
+    bash "$SCRIPT_DIR/render-pkgbuild.sh" "$package" "$asset" "$pkgdesc_suffix" \
+        "$VERSION" "$TMPDIR/checksums.txt" > "$TMPDIR/PKGBUILD"
 
     # Clone AUR repo
     git clone "ssh://aur@aur.archlinux.org/${package}.git" "$TMPDIR/$package"
     cd "$TMPDIR/$package"
 
-    # Generate PKGBUILD from template
-    sed -e "s/{{PKGNAME}}/${package}/g" \
-        -e "s/{{ASSET}}/${asset}/g" \
-        -e "s/{{PKGDESC_SUFFIX}}/${pkgdesc_suffix}/g" \
-        -e "s/{{VERSION}}/${VERSION}/g" \
-        -e "s/{{SHA256SUM}}/${sha256}/g" \
-        "${SCRIPT_DIR}/PKGBUILD.bin" > PKGBUILD
+    cp "$TMPDIR/PKGBUILD" PKGBUILD
 
     # Copy .install file
     cp "${SCRIPT_DIR}/kvn-tui.install" kvn-tui.install

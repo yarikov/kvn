@@ -3,7 +3,7 @@ pkgname={{PKGNAME}}
 pkgver={{VERSION}}
 pkgrel=1
 pkgdesc="Terminal VPN client for Arch Linux with vim navigation{{PKGDESC_SUFFIX}}"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url="https://github.com/yarikov/kvn"
 license=('MIT')
 install=kvn-tui.install
@@ -17,11 +17,13 @@ optdepends=(
 provides=('kvn' 'kvn-tui')
 conflicts=('kvn' 'kvn-tui')
 options=('!debug' '!strip')
-source=("https://github.com/yarikov/kvn/releases/download/v{{VERSION}}/{{ASSET}}-{{VERSION}}-x86_64-linux.tar.gz")
-sha256sums=('{{SHA256SUM}}')
+source_x86_64=("$url/releases/download/v$pkgver/{{ASSET}}-$pkgver-x86_64-linux.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/{{ASSET}}-$pkgver-aarch64-linux.tar.gz")
+sha256sums_x86_64=('{{SHA256_X86_64}}')
+sha256sums_aarch64=('{{SHA256_AARCH64}}')
 
 package() {
-    cd "kvn-{{VERSION}}-x86_64-linux"
+    cd "kvn-$pkgver-$CARCH-linux"
     install -Dm755 kvn "$pkgdir/usr/bin/kvn"
     ln -s kvn "$pkgdir/usr/bin/kvn-tui"
     install -Dm644 kvn-tui.service "$pkgdir/usr/lib/systemd/user/kvn-tui.service"

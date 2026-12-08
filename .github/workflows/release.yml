@@ -12,7 +12,14 @@ permissions:
 jobs:
   build:
     if: github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,31 +32,28 @@ jobs:
         run: cargo build --release --locked
 
       - name: Prepare package
+        env:
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          VERSION=${{ github.event.workflow_run.head_branch }}
-          VERSION=${VERSION#v}
-          mkdir -p "kvn-${VERSION}-x86_64-linux"
-          cp target/release/kvn "kvn-${VERSION}-x86_64-linux/"
-          ln -s kvn "kvn-${VERSION}-x86_64-linux/kvn-tui"
-          cp contrib/kvn-tui.service "kvn-${VERSION}-x86_64-linux/"
-          cp contrib/kvn-tui-sing-box-capabilities.hook "kvn-${VERSION}-x86_64-linux/"
-          cp LICENSE "kvn-${VERSION}-x86_64-linux/"
-          tar czf "kvn-${VERSION}-x86_64-linux.tar.gz" "kvn-${VERSION}-x86_64-linux"
-          cp "kvn-${VERSION}-x86_64-linux.tar.gz" "kvn-tui-${VERSION}-x86_64-linux.tar.gz"
-
-      - name: Generate checksums
-        run: |
-          VERSION=${{ github.event.workflow_run.head_branch }}
-          VERSION=${VERSION#v}
-          sha256sum "kvn-${VERSION}-x86_64-linux.tar.gz" "kvn-tui-${VERSION}-x86_64-linux.tar.gz" > checksums.txt
+          VERSION=${RELEASE_TAG#v}
+          SUFFIX="${VERSION}-${ARCH}-linux"
+          PACKAGE_DIR="kvn-${SUFFIX}"
+          mkdir -p "$PACKAGE_DIR"
+          cp target/release/kvn "$PACKAGE_DIR/"
+          ln -s kvn "$PACKAGE_DIR/kvn-tui"
+          cp contrib/kvn-tui.service contrib/kvn-tui-sing-box-capabilities.hook LICENSE "$PACKAGE_DIR/"
+          tar czf "${PACKAGE_DIR}.tar.gz" "$PACKAGE_DIR"
+          if [[ "$ARCH" == x86_64 ]]; then
+            cp "${PACKAGE_DIR}.tar.gz" "kvn-tui-${SUFFIX}.tar.gz"
+          fi
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: release-assets
-          path: |
-            kvn-*-x86_64-linux.tar.gz
-            checksums.txt
+          name: release-assets-${{ matrix.arch }}
+          path: kvn-*-${{ matrix.arch }}-linux.tar.gz
+          if-no-files-found: error
 
   release:
     needs: build
@@ -69,7 +73,16 @@ jobs:
       - name: Download artifacts
         uses: actions/download-artifact@v8
         with:
-          name: release-assets
+          pattern: release-assets-*
+          merge-multiple: true
+
+      - name: Generate checksums
+        env:
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          VERSION=${RELEASE_TAG#v}
+          sha256sum "kvn-${VERSION}-"{x86_64,aarch64}-linux.tar.gz \
+                    "kvn-tui-${VERSION}-x86_64-linux.tar.gz" > checksums.txt
 
       - name: Generate categorized release notes
         uses: orhun/git-cliff-action@v4.9.1
@@ -88,6 +101,6 @@ jobs:
           tag_name: ${{ github.event.workflow_run.head_branch }}
           target_commitish: ${{ github.event.workflow_run.head_sha }}
           files: |
-            kvn-*-x86_64-linux.tar.gz
+            kvn-*-linux.tar.gz
             checksums.txt
           body_path: release-notes.md
