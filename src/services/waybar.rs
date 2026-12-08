@@ -180,6 +180,7 @@ fn print_waybar_from_state(state: &AppState) {
 mod tests {
     use super::*;
     use crate::app::model::AppState;
+    use std::os::unix::process::CommandExt;
 
     #[test]
     fn clear_state_writes_disconnected() {
@@ -258,6 +259,7 @@ mod tests {
         let executable = config.path().join("sing-box");
         std::fs::copy("/usr/bin/sleep", &executable).unwrap();
         let mut child = std::process::Command::new(&executable)
+            .arg0("sleep")
             .arg("30")
             .spawn()
             .unwrap();
