@@ -135,7 +135,9 @@ warn_about_unmanaged_binding() {
 
 remove_launcher_files() {
   local file
-  for file in "$LAUNCHER" "$DESKTOP_ENTRY" "$APP_ICON"; do
+  for file in "$LAUNCHER" "$DESKTOP_ENTRY" "$APP_ICON" \
+    "$HOME/.local/share/icons/kvn.svg" \
+    "$HOME/.config/omarchy/icons/"{papercraft,arcade}"/kvn.svg.tpl"; do
     if [[ -e $file || -L $file ]]; then
       rm -f -- "$file"
       echo "Removed $file"
@@ -154,6 +156,9 @@ remove_launcher_files
 if (( ! changed )); then
   echo "No kvn Omarchy integration found."
   exit 0
+fi
+if command -v omarchy-icons-current >/dev/null 2>&1; then
+  omarchy-theme-set-icons || echo "Warning: icons will refresh on the next theme switch." >&2
 fi
 if command -v hyprctl >/dev/null 2>&1; then
   timeout 15 hyprctl reload >/dev/null 2>&1 || true

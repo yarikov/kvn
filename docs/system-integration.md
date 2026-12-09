@@ -237,8 +237,10 @@ The launcher mode is `0755`.
 - `~/.config/hypr/hyprland.lua` — floating-window rule.
 - `~/.local/share/applications/kvn-tui.desktop` — Apps menu entry searchable by
   `kvn`, `kvn-tui`, `vpn`, `tui`, `terminal`, and `sing-box`; it opens or focuses the TUI directly.
-- `~/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg` — high-contrast Apps
-  icon styled like Omarchy's bundled applications for light and dark themes.
+- Omarchy 4.6 draws the kvn shield in the active theme's colors. Choose
+  **Papercraft** or **Arcade** under **Appearance → Icons**. Setup installs
+  `kvn.svg.tpl` in each set under `~/.config/omarchy/icons/`.
+  **Original** and older Omarchy versions use a scalable SVG of the Papercraft shield in fixed Tokyo Night colors.
 
 When `omarchy-shell` is running, the installer also triggers a plugin rescan
 and an idempotent `omarchy bar put yarikov.omakvn` so the widget appears without a
@@ -284,7 +286,9 @@ launcher, Apps entry and icon, and finally deletes the backups as
 ```text
 ~/.local/bin/omarchy-launch-kvn-tui
 ~/.local/share/applications/kvn-tui.desktop
-~/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg
+~/.local/share/icons/kvn.svg
+~/.config/omarchy/icons/papercraft/kvn.svg.tpl
+~/.config/omarchy/icons/arcade/kvn.svg.tpl
 ```
 
 A kvn shortcut added by hand outside those blocks is reported, not edited.
