@@ -253,11 +253,28 @@ fn run_embedded_script_command(name: &str, mut command: std::process::Command) -
 }
 
 fn install_omarchy() -> Result<()> {
-    run_embedded_script(
+    let assets = tempfile::tempdir().context("creating temporary directory for Omarchy icons")?;
+    for (name, contents) in [
+        ("kvn.svg", include_str!("../assets/icons/kvn.svg")),
+        (
+            "papercraft.svg.tpl",
+            include_str!("../assets/icons/papercraft.svg.tpl"),
+        ),
+        (
+            "arcade.svg.tpl",
+            include_str!("../assets/icons/arcade.svg.tpl"),
+        ),
+    ] {
+        std::fs::write(assets.path().join(name), contents)
+            .with_context(|| format!("extracting Omarchy icon {name}"))?;
+    }
+    let mut command = embedded_script_command(
         "setup-omarchy.sh",
         include_str!("../contrib/setup-omarchy.sh"),
         &[],
-    )
+    );
+    command.env("KVN_ICON_DIR", assets.path());
+    run_embedded_script_command("setup-omarchy.sh", command)
 }
 
 fn clean_omarchy() -> Result<()> {
@@ -978,14 +995,21 @@ esac
         );
         write_executable(&bin.join("pgrep"), "#!/bin/bash\nexit 0\n");
         write_executable(&bin.join("sleep"), "#!/bin/bash\nexit 0\n");
+        write_executable(
+            &bin.join("omarchy-icons-current"),
+            "#!/bin/bash\necho papercraft\n",
+        );
+        write_executable(
+            &bin.join("omarchy-theme-set-icons"),
+            "#!/bin/bash\ntouch \"$HOME/icons-refreshed\"\n",
+        );
         write_executable(&bin.join("omarchy-shell"), "#!/bin/bash\nexit 0\n");
         (root, home)
     }
 
     fn run_installer(root: &TempDir, home: &Path, input: &str) -> std::process::Output {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let script = root.path().join("setup-omarchy.sh");
-        fs::write(&script, include_str!("../contrib/setup-omarchy.sh")).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("contrib/setup-omarchy.sh");
         let path = format!(
             "{}:{}",
             root.path().join("bin").display(),
@@ -1929,21 +1953,31 @@ esac
             "Exec=omarchy-launch-or-focus-tui --app-id=org.omarchy.kvn-tui kvn",
             "TryExec=kvn",
             "Terminal=false",
-            "Icon=kvn-tui",
+            "Icon=kvn",
             "Categories=Network;Utility;",
             "Keywords=kvn;kvn-tui;VPN;TUI;Terminal;sing-box;",
         ] {
-            assert!(desktop_entry.contains(expected), "missing {expected}");
+            assert!(
+                desktop_entry.lines().any(|line| line == expected),
+                "missing {expected}"
+            );
         }
-        let app_icon =
-            fs::read_to_string(home.join(".local/share/icons/hicolor/scalable/apps/kvn-tui.svg"))
-                .unwrap();
-        for expected in [
-            r#"viewBox="0 0 128 128""#,
-            r##"fill="#101010""##,
-            r##"fill="#f5f1e8""##,
+        assert!(home.join("icons-refreshed").exists());
+        for (installed, source) in [
+            (".local/share/icons/kvn.svg", "kvn.svg"),
+            (
+                ".config/omarchy/icons/papercraft/kvn.svg.tpl",
+                "papercraft.svg.tpl",
+            ),
+            (".config/omarchy/icons/arcade/kvn.svg.tpl", "arcade.svg.tpl"),
         ] {
-            assert!(app_icon.contains(expected), "missing {expected}");
+            let asset = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets/icons")
+                .join(source);
+            assert_eq!(
+                fs::read(home.join(installed)).unwrap(),
+                fs::read(asset).unwrap()
+            );
         }
         let shell_backups = backup_files(&omarchy.join("shell.json"));
         assert_eq!(shell_backups.len(), 1);
@@ -2018,13 +2052,11 @@ esac
         assert!(contents.contains("Name=kvn"));
         assert!(contents.contains("Keywords=kvn;kvn-tui;VPN;TUI;Terminal;sing-box;"));
         assert_eq!(backup_files(&desktop_entry).len(), 1);
-        let icon_contents = fs::read_to_string(&app_icon).unwrap();
-        assert!(icon_contents.contains(r##"fill="#f5f1e8""##));
-        assert_eq!(backup_files(&app_icon).len(), 1);
+        assert!(!app_icon.exists());
 
         assert_success(&run_installer(&root, &home, ""));
         assert_eq!(backup_files(&desktop_entry).len(), 1);
-        assert_eq!(backup_files(&app_icon).len(), 1);
+        assert!(backup_files(&app_icon).is_empty());
     }
 
     #[test]
@@ -2279,6 +2311,9 @@ esac
             ".local/bin/omarchy-launch-kvn-tui",
             ".local/share/applications/kvn-tui.desktop",
             ".local/share/icons/hicolor/scalable/apps/kvn-tui.svg",
+            ".local/share/icons/kvn.svg",
+            ".config/omarchy/icons/papercraft/kvn.svg.tpl",
+            ".config/omarchy/icons/arcade/kvn.svg.tpl",
         ] {
             assert!(!home.join(path).exists(), "{path} was not removed");
         }

@@ -13,6 +13,8 @@ FILES=(
   "${HOME}/.config/hypr/hyprland.conf"
   "${HOME}/.local/share/applications/kvn-tui.desktop"
   "${HOME}/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"
+  "${HOME}/.local/share/icons/kvn.svg"
+  "${HOME}/.config/omarchy/icons/"{papercraft,arcade}"/kvn.svg.tpl"
 )
 
 removed=0
