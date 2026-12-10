@@ -30,7 +30,10 @@ mod test_helpers;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+use tracing::Subscriber;
+use tracing_subscriber::{
+    EnvFilter, filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt,
+};
 
 use crate::paths::ensure_config_dirs;
 
@@ -65,12 +68,9 @@ fn initialize_logging() -> Result<()> {
     // NOTE: read-only on purpose: an older daemon may still be serving the active
     // VPN from this profiles.json while a newer client starts.
     let cfg = crate::config::load_config_read_only().config;
-    let (filter, bad_level) = resolve_log_filter(cfg.settings.logs.level.as_str());
-    tracing_subscriber::registry()
-        .with(filter)
-        .with(tracing_subscriber::fmt::layer().without_time())
-        .init();
-    if let Some(invalid) = bad_level {
+    let (subscriber, invalid_level) = logging_subscriber(&cfg.settings.logs.level);
+    subscriber.init();
+    if let Some(invalid) = invalid_level {
         tracing::warn!(
             "settings.logs.level={:?} is not one of trace/debug/info/warn/error; using info",
             invalid
@@ -79,16 +79,23 @@ fn initialize_logging() -> Result<()> {
     Ok(())
 }
 
-fn resolve_log_filter(level: &str) -> (EnvFilter, Option<String>) {
-    if let Ok(filter) = EnvFilter::try_from_default_env() {
-        return (filter, None);
-    }
-    let normalized = crate::config::profile::normalized_log_level(level);
-    if normalized == level {
-        (EnvFilter::new(normalized), None)
-    } else {
-        (EnvFilter::new(normalized), Some(level.to_string()))
-    }
+fn logging_subscriber(configured_level: &str) -> (impl Subscriber + Send + Sync, Option<&str>) {
+    let (filter, invalid_level) = match EnvFilter::try_from_default_env() {
+        Ok(filter) => (filter, None),
+        Err(_) => {
+            let normalized = crate::config::profile::normalized_log_level(configured_level);
+            let invalid_level = (normalized != configured_level).then_some(configured_level);
+            (EnvFilter::new(normalized), invalid_level)
+        }
+    };
+    let subscriber = tracing_subscriber::registry()
+        .with(filter_fn(|metadata| {
+            let target = metadata.target();
+            target != "notify" && !target.starts_with("notify::")
+        }))
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().without_time());
+    (subscriber, invalid_level)
 }
 
 pub(crate) fn start_daemon() -> Result<()> {
@@ -141,8 +148,25 @@ fn spawn_daemon_process() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{paths_refer_to_same_file, resolve_log_filter};
     use std::path::Path;
+
+    use tracing::{Level, event_enabled, subscriber::with_default};
+
+    use super::{logging_subscriber, paths_refer_to_same_file};
+    use crate::test_helpers::{ENV_LOCK, EnvVarGuard};
+
+    #[test]
+    fn logging_subscriber_suppresses_notify_targets() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = EnvVarGuard::set("RUST_LOG", "trace,notify::inotify=trace");
+        let (subscriber, _) = logging_subscriber("info");
+        with_default(subscriber, || {
+            assert!(!event_enabled!(target: "notify", Level::ERROR));
+            assert!(!event_enabled!(target: "notify::inotify", Level::TRACE));
+            assert!(event_enabled!(target: "notify_types", Level::TRACE));
+            assert!(event_enabled!(target: "kvn", Level::ERROR));
+        });
+    }
 
     #[test]
     fn executable_path_comparison_handles_identical_missing_paths() {
@@ -154,48 +178,39 @@ mod tests {
         ));
     }
 
-    fn with_no_rust_log<F: FnOnce() -> R, R>(f: F) -> R {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let previous = std::env::var_os("RUST_LOG");
-        unsafe { std::env::remove_var("RUST_LOG") };
-        let result = f();
-        match previous {
-            Some(v) => unsafe { std::env::set_var("RUST_LOG", v) },
-            None => unsafe { std::env::remove_var("RUST_LOG") },
+    #[test]
+    fn logging_subscriber_accepts_five_config_levels() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = EnvVarGuard::remove("RUST_LOG");
+        for level in ["trace", "debug", "info", "warn", "error"] {
+            let (_, invalid_level) = logging_subscriber(level);
+            assert!(invalid_level.is_none(), "level {level} should be accepted");
         }
-        result
     }
 
     #[test]
-    fn resolve_log_filter_accepts_five_levels() {
-        with_no_rust_log(|| {
-            for level in ["trace", "debug", "info", "warn", "error"] {
-                let (_filter, bad) = resolve_log_filter(level);
-                assert!(bad.is_none(), "level {level} should be accepted");
-            }
-        });
-    }
-
-    #[test]
-    fn resolve_log_filter_falls_back_on_garbage() {
-        with_no_rust_log(|| {
-            for bad in ["verbose", "", "INFO ", "kvn_tui=debug"] {
-                let (_filter, reported) = resolve_log_filter(bad);
-                assert_eq!(reported.as_deref(), Some(bad));
-            }
-        });
-    }
-
-    #[test]
-    fn resolve_log_filter_env_overrides_config() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let previous = std::env::var_os("RUST_LOG");
-        unsafe { std::env::set_var("RUST_LOG", "warn") };
-        let (_filter, bad) = resolve_log_filter("debug");
-        assert!(bad.is_none());
-        match previous {
-            Some(v) => unsafe { std::env::set_var("RUST_LOG", v) },
-            None => unsafe { std::env::remove_var("RUST_LOG") },
+    fn logging_subscriber_falls_back_to_info_for_invalid_levels() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = EnvVarGuard::remove("RUST_LOG");
+        for level in ["verbose", "", "INFO ", "kvn_tui=debug"] {
+            let (subscriber, invalid_level) = logging_subscriber(level);
+            assert_eq!(invalid_level, Some(level));
+            with_default(subscriber, || {
+                assert!(event_enabled!(target: "kvn", Level::INFO));
+                assert!(!event_enabled!(target: "kvn", Level::DEBUG));
+            });
         }
+    }
+
+    #[test]
+    fn logging_subscriber_prefers_rust_log_over_config() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let _env = EnvVarGuard::set("RUST_LOG", "warn");
+        let (subscriber, invalid_level) = logging_subscriber("debug");
+        assert!(invalid_level.is_none());
+        with_default(subscriber, || {
+            assert!(event_enabled!(target: "kvn", Level::WARN));
+            assert!(!event_enabled!(target: "kvn", Level::DEBUG));
+        });
     }
 }
