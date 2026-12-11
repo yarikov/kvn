@@ -6,8 +6,10 @@ use std::process::{Command, Output};
 
 use anyhow::Result;
 
+use crate::config::json_pointer::JsonIndex;
 use crate::config::profile::{Config, ConfigFile};
-use crate::config::routing::RoutingConfig;
+use crate::config::routing::{RoutingConfig, RoutingProblem};
+use crate::config::{ConfigPaths, ConfigSource};
 use crate::onboarding::{IntegrationSetup, SetupState};
 
 const MIN_SINGBOX_VERSION: (u64, u64, u64) = (1, 14, 0);
@@ -35,6 +37,7 @@ struct Check {
     level: Level,
     message: String,
     remedy: Option<String>,
+    details: Vec<Check>,
 }
 
 impl Check {
@@ -59,6 +62,15 @@ impl Check {
             level,
             message: message.into(),
             remedy,
+            details: Vec::new(),
+        }
+    }
+
+    fn failure_count(&self) -> usize {
+        if self.details.is_empty() {
+            usize::from(self.level == Level::Failure)
+        } else {
+            self.details.iter().map(Self::failure_count).sum()
         }
     }
 }
@@ -70,10 +82,7 @@ pub fn run() -> Result<()> {
 fn run_at(root: &Path) -> Result<()> {
     let checks = collect(root);
     print_report(&checks)?;
-    let failures = checks
-        .iter()
-        .filter(|check| check.level == Level::Failure)
-        .count();
+    let failures: usize = checks.iter().map(Check::failure_count).sum();
     if failures > 0 {
         anyhow::bail!("doctor found {failures} required check(s) that need attention");
     }
@@ -95,18 +104,12 @@ fn collect(root: &Path) -> Vec<Check> {
         )),
     }
 
-    let (config_check, config) = check_config();
-    checks.push(config_check);
-    let (routing_check, routing) = check_routing();
-    checks.push(routing_check);
-    if let (Some(config), Some(routing)) = (&config, &routing) {
-        checks.extend(check_rule_order(config, routing));
-    }
+    checks.extend(check_config());
     checks.extend(check_daemon());
     checks.push(check_clipboard());
     checks.push(check_killswitch(root));
     checks.push(check_polkit(root));
-    checks.push(check_omarchy());
+    checks.extend(check_omarchy());
     checks
 }
 
@@ -118,26 +121,41 @@ fn print_report(checks: &[Check]) -> io::Result<()> {
 
 fn write_report(mut writer: impl Write, checks: &[Check], use_color: bool) -> io::Result<()> {
     for check in checks {
-        let symbol = match check.level {
-            Level::Pass => "✓",
-            Level::Warning => "!",
-            Level::Failure => "✗",
-            Level::Optional => "○",
-        };
-        let symbol = if use_color {
-            match check.level {
-                Level::Pass => format!("\x1b[38;5;10m{symbol}\x1b[39m"),
-                Level::Warning => format!("\x1b[38;5;11m{symbol}\x1b[39m"),
-                Level::Failure => format!("\x1b[38;5;9m{symbol}\x1b[39m"),
-                Level::Optional => format!("\x1b[38;5;15m{symbol}\x1b[39m"),
-            }
-        } else {
-            symbol.to_owned()
-        };
-        writeln!(writer, "{symbol} {}", check.message)?;
-        if let Some(remedy) = &check.remedy {
-            writeln!(writer, "  Fix: {remedy}")?;
-        }
+        write_check(&mut writer, check, "", use_color)?;
+    }
+    Ok(())
+}
+
+fn write_check(
+    writer: &mut impl Write,
+    check: &Check,
+    indent: &str,
+    use_color: bool,
+) -> io::Result<()> {
+    let (symbol, color) = match check.level {
+        Level::Pass => ("✓", 10),
+        Level::Warning => ("!", 11),
+        Level::Failure => ("✗", 9),
+        Level::Optional => ("○", 15),
+    };
+    let mut lines = check.message.lines();
+    let message = lines.next().unwrap_or_default();
+    if use_color {
+        writeln!(
+            writer,
+            "{indent}\x1b[38;5;{color}m{symbol}\x1b[39m {message}"
+        )?;
+    } else {
+        writeln!(writer, "{indent}{symbol} {message}")?;
+    }
+    for line in lines {
+        writeln!(writer, "{indent}  {line}")?;
+    }
+    if let Some(remedy) = &check.remedy {
+        writeln!(writer, "{indent}  Fix: {remedy}")?;
+    }
+    for detail in &check.details {
+        write_check(writer, detail, &format!("{indent}  "), use_color)?;
     }
     Ok(())
 }
@@ -271,72 +289,138 @@ fn unresolved_config_directory() -> Check {
     )
 }
 
-fn check_config() -> (Check, Option<Config>) {
-    let Ok(paths) = crate::config::ConfigPaths::current() else {
-        return (unresolved_config_directory(), None);
+fn check_config() -> Vec<Check> {
+    let (Ok(paths), Some(routing_path)) = (ConfigPaths::current(), crate::paths::routing_path())
+    else {
+        return vec![unresolved_config_directory()];
     };
-    if !paths.profiles.exists() && !paths.settings.exists() {
-        let check = Check::pass(format!(
-            "configuration will be created on first launch: {}",
-            paths.profiles.display()
-        ));
-        return (check, None);
-    }
+    let directory = paths.profiles.parent().expect("profiles path has a parent");
     let load = crate::config::load_config_read_only_at(&paths);
-    let failed = [ConfigFile::Profiles, ConfigFile::Settings]
-        .into_iter()
-        .find_map(|file| load.error(file).map(|error| (file, format!("{error:#}"))));
-    match failed {
-        None => (
-            Check::pass(format!(
-                "configuration is valid: {} and {}",
-                paths.profiles.display(),
-                paths.settings.display()
-            )),
-            Some(load.config),
-        ),
-        Some((file, error)) => (
+    let check_file = |file: ConfigFile, missing| {
+        let name = file.name();
+        if missing {
+            Check::optional(format!("{name} (not created yet)"))
+        } else if let Some(error) = load.error(file) {
+            let message = config_file_error(error, paths.of(file));
             Check::failure(
-                format!("configuration is invalid: {error}"),
-                format!(
-                    "Correct {} or restore its backup.",
-                    paths.of(file).display()
-                ),
-            ),
-            None,
+                format!("{name} — {message}"),
+                format!("Correct {name} or restore its backup."),
+            )
+        } else {
+            Check::pass(name)
+        }
+    };
+    let (profiles, settings) = match load.source {
+        ConfigSource::Split {
+            profiles_missing,
+            settings_missing,
+        } => (
+            check_file(ConfigFile::Profiles, profiles_missing),
+            check_file(ConfigFile::Settings, settings_missing),
         ),
+        ConfigSource::Combined => (
+            check_file(ConfigFile::Profiles, false),
+            Check::optional("settings.json (stored in legacy profiles.json)"),
+        ),
+        ConfigSource::Unresolved => return vec![unresolved_config_directory()],
+    };
+    let (routing_check, routing) = check_routing(&routing_path);
+    let group = config_group(directory, [profiles, settings, routing_check]);
+    let rule_order = routing
+        .filter(|_| group.level != Level::Failure)
+        .and_then(|routing| check_rule_order(&load.config, &routing));
+    std::iter::once(group).chain(rule_order).collect()
+}
+
+fn config_group(directory: &Path, files: [Check; 3]) -> Check {
+    let directory = directory.display();
+    if files.iter().all(|file| file.level == Level::Optional) {
+        return Check::pass(format!(
+            "configuration files have not been created in {directory}/"
+        ));
+    }
+    let valid: Vec<_> = files
+        .iter()
+        .filter(|file| file.level == Level::Pass)
+        .map(|file| file.message.as_str())
+        .collect();
+    if valid.len() == files.len() {
+        return Check::pass(format!(
+            "configuration is valid in {directory}/\n{}",
+            valid.join(", ")
+        ));
+    }
+    let mut group = if files.iter().any(|file| file.level == Level::Failure) {
+        Check::new(
+            Level::Failure,
+            format!("configuration needs attention in {directory}/"),
+            None,
+        )
+    } else {
+        Check::pass(format!("configuration in {directory}/"))
+    };
+    if !valid.is_empty() {
+        group.details.push(Check::pass(valid.join(", ")));
+    }
+    group
+        .details
+        .extend(files.into_iter().filter(|file| file.level != Level::Pass));
+    group
+}
+
+fn config_file_error(error: &anyhow::Error, path: &Path) -> String {
+    let message = error.root_cause().to_string();
+    let path_prefix = format!("{path:?} ");
+    let detail = message
+        .strip_prefix(&path_prefix)
+        .or_else(|| message.strip_prefix("config ")?.strip_prefix(&path_prefix));
+    match detail {
+        Some(detail) => detail.to_owned(),
+        None => message,
     }
 }
 
-fn check_routing() -> (Check, Option<RoutingConfig>) {
-    let Some(path) = crate::paths::routing_path() else {
-        return (unresolved_config_directory(), None);
+fn check_routing(path: &Path) -> (Check, Option<RoutingConfig>) {
+    let name = "routing.json";
+    let result = match crate::config::read_optional(path) {
+        Ok(Some(contents)) => match crate::config::routing::check_routing(&contents) {
+            Ok(routing) => return (Check::pass(name), Some(routing)),
+            Err(problem) => routing_problem_message(&contents, path, problem),
+        },
+        Ok(None) => return (Check::optional("routing.json (not created yet)"), None),
+        Err(error) => format!("{name} — {}", config_file_error(&error, path)),
     };
-    if !path.exists() {
-        let check = Check::pass(format!(
-            "routing configuration will be created on first launch: {}",
-            path.display()
-        ));
-        return (check, None);
-    }
-    match crate::config::routing::load_routing_at(&path, &Default::default(), false) {
-        Ok(routing) => (
-            Check::pass(format!(
-                "routing configuration is valid: {}",
-                path.display()
-            )),
-            Some(routing),
+    (
+        Check::failure(
+            result,
+            "Correct routing.json or delete it to recreate the defaults.",
         ),
-        Err(error) => (
-            Check::failure(
-                format!("routing configuration is invalid: {error:#}"),
-                format!(
-                    "Correct {} or delete it to recreate the defaults.",
-                    path.display()
-                ),
-            ),
-            None,
-        ),
+        None,
+    )
+}
+
+fn routing_problem_message(contents: &str, path: &Path, problem: RoutingProblem) -> String {
+    let at_line = |line: Option<usize>, message: &str| match line {
+        Some(line) => format!("routing.json:{line} — {message}"),
+        None => format!("routing.json — {message}"),
+    };
+    match problem {
+        RoutingProblem::Invalid(diagnostics) => {
+            let index = JsonIndex::new(contents);
+            diagnostics
+                .iter()
+                .map(|problem| at_line(index.nearest_line(&problem.pointer), &problem.message))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        RoutingProblem::NewerSchema(_) => {
+            let line = JsonIndex::new(contents).line("/schema_version");
+            let message = config_file_error(&problem.into_error(path), path);
+            at_line(line, &message)
+        }
+        RoutingProblem::Json(error) | RoutingProblem::Shape(error) => {
+            at_line(None, &error.to_string())
+        }
     }
 }
 
@@ -785,43 +869,67 @@ fn proc_start_time(stat: &str) -> Option<&str> {
     stat.rsplit_once(") ")?.1.split_whitespace().nth(19)
 }
 
-fn check_omarchy() -> Check {
+fn check_omarchy() -> Vec<Check> {
     let theme = crate::omarchy::detect_omarchy_theme();
     match (theme, crate::omarchy::installed_major_version()) {
-        (None, None) => Check::optional("Omarchy was not detected (optional)"),
-        (_, Some(major)) if major < 4 => Check::warning(
+        (None, None) => vec![Check::optional("Omarchy was not detected (optional)")],
+        (_, Some(major)) if major < 4 => vec![Check::warning(
             format!("Omarchy {major} detected; kvn requires Omarchy 4 or newer"),
             "Upgrade Omarchy, then run `kvn setup --omarchy`.",
+        )],
+        (theme, _) => check_omarchy_integration(
+            theme,
+            crate::omarchy::installed_omakvn(),
+            dirs::home_dir().is_some_and(|home| crate::omarchy::launcher_assets_need_update(&home)),
         ),
-        (theme, _) => check_omakvn(theme, crate::omarchy::installed_omakvn()),
     }
 }
 
-fn check_omakvn(theme: Option<String>, plugin: Option<crate::omarchy::OmakvnPlugin>) -> Check {
+fn check_omarchy_integration(
+    theme: Option<String>,
+    plugin: Option<crate::omarchy::OmakvnPlugin>,
+    launcher_files_need_update: bool,
+) -> Vec<Check> {
     use crate::omarchy::{OMAKVN_MIN_VERSION, OMAKVN_PLUGIN_ID, OMAKVN_UPDATE_COMMAND};
 
     let Some(plugin) = plugin else {
-        return Check::warning(
+        return vec![Check::warning(
             format!("Omarchy detected; {OMAKVN_PLUGIN_ID} plugin is not installed"),
-            "Run `kvn setup --omarchy` to install the Omarchy Shell plugin.",
-        );
+            "Run `kvn setup --omarchy` to install the plugin, app launcher, and icons.",
+        )];
     };
     let plugin_version = match &plugin.version {
         Some(version) => format!("{OMAKVN_PLUGIN_ID} {version}"),
         None => format!("{OMAKVN_PLUGIN_ID} without a version"),
     };
     if plugin.state() == crate::omarchy::OmakvnState::Outdated {
-        return Check::warning(
+        if launcher_files_need_update {
+            return vec![Check::warning(
+                format!(
+                    "Omarchy integration needs an update — {plugin_version} (minimum {OMAKVN_MIN_VERSION}) and launcher files"
+                ),
+                "Run `kvn setup --omarchy`.",
+            )];
+        }
+        return vec![Check::warning(
             format!("{plugin_version} is older than {OMAKVN_MIN_VERSION}, which this kvn requires"),
             format!("Run `{OMAKVN_UPDATE_COMMAND}`."),
-        );
+        )];
     }
-    match theme {
+    let status = match theme {
         Some(theme) => Check::pass(format!(
             "Omarchy detected; active theme: {theme}; {plugin_version}"
         )),
         None => Check::pass(format!("Omarchy detected; {plugin_version}")),
+    };
+    let mut checks = vec![status];
+    if launcher_files_need_update {
+        checks.push(Check::warning(
+            "kvn launcher files need an update",
+            "Run `kvn setup --omarchy` to update the app launcher and icons.",
+        ));
     }
+    checks
 }
 
 #[cfg(test)]
@@ -1032,49 +1140,104 @@ mod tests {
     }
 
     #[test]
-    fn config_check_accepts_missing_and_valid_files_and_rejects_invalid_json() {
+    fn config_report_groups_valid_files_and_locates_routing_errors() {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let _xdg = EnvGuard::set("XDG_CONFIG_HOME", dir.path());
+        let directory = crate::paths::config_dir().unwrap();
+        let routing = crate::paths::routing_path().unwrap();
 
-        assert_eq!(check_config().0.level, Level::Pass);
-        crate::config::save_config(&crate::test_helpers::saved_config()).unwrap();
-        assert_eq!(check_config().0.level, Level::Pass);
-        let settings = crate::paths::settings_path().unwrap();
-        std::fs::write(&settings, r#"{ "schema_version": 1, "theme": "missing" }"#).unwrap();
-        let (check, _) = check_config();
-        assert_eq!(check.level, Level::Failure);
-        assert!(
-            check.remedy.as_deref().unwrap().contains("settings.json"),
-            "{check:?}"
+        assert_eq!(
+            check_config(),
+            vec![Check::pass(format!(
+                "configuration files have not been created in {}/",
+                directory.display()
+            ))]
         );
-        std::fs::write(crate::paths::profiles_path().unwrap(), "not json").unwrap();
-        assert_eq!(check_config().0.level, Level::Failure);
+        assert!(!directory.exists());
+        crate::config::save_config(&crate::test_helpers::saved_config()).unwrap();
+        fs::write(
+            &routing,
+            serde_json::to_vec(&RoutingConfig::default()).unwrap(),
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        write_report(&mut output, &check_config(), false).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            format!(
+                "✓ configuration is valid in {}/\n  profiles.json, settings.json, routing.json\n",
+                directory.display()
+            ),
+        );
+
+        fs::write(
+            &routing,
+            "{\n  \"schema_version\": 1,\n  \"modes\": [],\n  \"rule_sets\": {}\n}",
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        write_report(&mut output, &check_config(), false).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            format!(
+                concat!(
+                    "✗ configuration needs attention in {}/\n",
+                    "  ✓ profiles.json, settings.json\n",
+                    "  ✗ routing.json:3 — /modes: the global mode is missing; it is required\n",
+                    "    Fix: Correct routing.json or delete it to recreate the defaults.\n",
+                ),
+                directory.display()
+            ),
+        );
     }
 
     #[test]
-    fn routing_check_accepts_missing_and_valid_files_and_rejects_invalid_ones() {
+    fn config_report_includes_errors_from_both_split_files() {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let _xdg = EnvGuard::set("XDG_CONFIG_HOME", dir.path());
-
-        assert_eq!(check_routing().0.level, Level::Pass);
-        let path = crate::paths::routing_path().unwrap();
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            serde_json::to_vec(&crate::config::routing::RoutingConfig::default()).unwrap(),
+        let paths = ConfigPaths::current().unwrap();
+        fs::create_dir_all(paths.profiles.parent().unwrap()).unwrap();
+        fs::write(&paths.profiles, "not json").unwrap();
+        fs::write(
+            &paths.settings,
+            "{\n  \"schema_version\": 1,\n  \"theme\": \"missing\"\n}",
         )
         .unwrap();
-        assert_eq!(check_routing().0.level, Level::Pass);
-        std::fs::write(path, r#"{ "schema_version": 1, "modes": [] }"#).unwrap();
-        let (check, _) = check_routing();
-        assert_eq!(check.level, Level::Failure);
-        assert!(
-            check.message.contains("global mode is missing"),
-            "{}",
-            check.message
+
+        let checks = check_config();
+        assert_eq!(checks[0].failure_count(), 2);
+        let failures: Vec<_> = checks[0]
+            .details
+            .iter()
+            .filter(|check| check.level == Level::Failure)
+            .collect();
+        assert_eq!(failures.len(), 2);
+        assert!(failures[0].message.starts_with("profiles.json — "));
+        assert!(failures[0].message.contains("line 1 column"));
+        assert!(failures[1].message.starts_with("settings.json — line 3:"));
+    }
+
+    #[test]
+    fn config_report_recognizes_combined_profiles_without_creating_settings() {
+        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _xdg = EnvGuard::set("XDG_CONFIG_HOME", dir.path());
+        let paths = ConfigPaths::current().unwrap();
+        fs::create_dir_all(paths.profiles.parent().unwrap()).unwrap();
+        let mut combined = serde_json::to_value(crate::test_helpers::saved_config()).unwrap();
+        combined["schema_version"] = 8.into();
+        fs::write(&paths.profiles, combined.to_string()).unwrap();
+
+        let checks = check_config();
+        assert_eq!(checks[0].level, Level::Pass);
+        assert_eq!(checks[0].details[0], Check::pass("profiles.json"));
+        assert_eq!(
+            checks[0].details[1],
+            Check::optional("settings.json (stored in legacy profiles.json)")
         );
+        assert!(!paths.settings.exists());
     }
 
     #[test]
@@ -1183,7 +1346,7 @@ mod tests {
     }
 
     #[test]
-    fn omarchy_check_requires_omakvn_plugin() {
+    fn omarchy_check_reports_changed_or_missing_launcher_assets() {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let state = tempfile::tempdir().unwrap();
         let config = tempfile::tempdir().unwrap();
@@ -1191,16 +1354,20 @@ mod tests {
         let _state = EnvGuard::set("XDG_STATE_HOME", state.path());
         let _config = EnvGuard::set("XDG_CONFIG_HOME", config.path());
         let _path = EnvGuard::set("PATH", scratch.path());
+        let _home = EnvGuard::set("HOME", scratch.path());
         let current = state.path().join("omarchy/current");
         std::fs::create_dir_all(&current).unwrap();
         std::fs::write(current.join("theme.name"), "tokyo-night\n").unwrap();
 
-        let missing = check_omarchy();
+        let checks = check_omarchy();
+        let [missing] = checks.as_slice() else {
+            panic!("expected only a plugin warning, got {checks:?}");
+        };
         assert_eq!(missing.level, Level::Warning);
         assert!(missing.message.contains(OMAKVN_PLUGIN_ID));
         assert_eq!(
             missing.remedy.as_deref(),
-            Some("Run `kvn setup --omarchy` to install the Omarchy Shell plugin.")
+            Some("Run `kvn setup --omarchy` to install the plugin, app launcher, and icons.")
         );
 
         let plugin = config.path().join("omarchy/plugins").join(OMAKVN_PLUGIN_ID);
@@ -1214,35 +1381,75 @@ mod tests {
         )
         .unwrap();
 
-        let installed = check_omarchy();
+        let checks = check_omarchy();
+        let [installed] = checks.as_slice() else {
+            panic!("expected only the plugin status, got {checks:?}");
+        };
         assert_eq!(installed.level, Level::Pass);
         assert!(installed.message.contains("active theme: tokyo-night"));
+
+        for (_, path, contents) in crate::omarchy::LAUNCHER_ASSETS {
+            let path = scratch.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        assert_eq!(check_omarchy(), vec![installed.clone()]);
+
+        let warning = Check::warning(
+            "kvn launcher files need an update",
+            "Run `kvn setup --omarchy` to update the app launcher and icons.",
+        );
+        for (_, path, contents) in crate::omarchy::LAUNCHER_ASSETS {
+            let path = scratch.path().join(path);
+            let mut changed = contents.to_vec();
+            changed.push(b'\n');
+            fs::write(&path, changed).unwrap();
+            assert_eq!(
+                check_omarchy(),
+                vec![installed.clone(), warning.clone()],
+                "{}",
+                path.display(),
+            );
+            fs::write(path, contents).unwrap();
+        }
+
+        let applications = scratch.path().join(".local/share/applications");
+        let legacy_desktop = applications.join("kvn-tui.desktop");
+        fs::write(&legacy_desktop, "[Desktop Entry]\nName=Old kvn-tui\n").unwrap();
+        assert_eq!(check_omarchy(), vec![installed.clone(), warning.clone()]);
+        fs::remove_file(legacy_desktop).unwrap();
+
+        fs::remove_file(applications.join("kvn.desktop")).unwrap();
+        assert_eq!(check_omarchy(), vec![installed.clone(), warning]);
+
+        fs::remove_file(plugin.join("manifest.json")).unwrap();
+        assert_eq!(check_omarchy(), vec![missing.clone()]);
     }
 
     #[test]
-    fn an_outdated_omakvn_is_a_warning_with_the_update_command() {
-        let outdated = |version: Option<&str>| crate::omarchy::OmakvnPlugin {
-            version: version.map(|version| semver::Version::parse(version).unwrap()),
-        };
-        for (plugin, message) in [
-            (
-                outdated(Some("1.0.1")),
-                format!(
-                    "{OMAKVN_PLUGIN_ID} 1.0.1 is older than {}, which this kvn requires",
-                    crate::omarchy::OMAKVN_MIN_VERSION
-                ),
-            ),
-            (
-                outdated(None),
-                format!(
-                    "{OMAKVN_PLUGIN_ID} without a version is older than {}, which this kvn requires",
-                    crate::omarchy::OMAKVN_MIN_VERSION
-                ),
-            ),
-        ] {
+    fn outdated_omakvn_only_requires_setup_with_outdated_launcher_files() {
+        let minimum = crate::omarchy::OMAKVN_MIN_VERSION;
+        for (version, plugin_version) in [(Some("1.1.0"), "1.1.0"), (None, "without a version")] {
+            let plugin = crate::omarchy::OmakvnPlugin {
+                version: version.map(|version| semver::Version::parse(version).unwrap()),
+            };
             assert_eq!(
-                check_omakvn(Some("tokyo-night".into()), Some(plugin)),
-                Check::warning(message, "Run `omarchy plugin update yarikov.omakvn`.")
+                check_omarchy_integration(None, Some(plugin.clone()), false),
+                vec![Check::warning(
+                    format!(
+                        "{OMAKVN_PLUGIN_ID} {plugin_version} is older than {minimum}, which this kvn requires"
+                    ),
+                    "Run `omarchy plugin update yarikov.omakvn`.",
+                )]
+            );
+            assert_eq!(
+                check_omarchy_integration(None, Some(plugin), true),
+                vec![Check::warning(
+                    format!(
+                        "Omarchy integration needs an update — {OMAKVN_PLUGIN_ID} {plugin_version} (minimum {minimum}) and launcher files"
+                    ),
+                    "Run `kvn setup --omarchy`.",
+                )]
             );
         }
     }
@@ -1256,14 +1463,15 @@ mod tests {
         let _state = EnvGuard::set("XDG_STATE_HOME", state.path());
         let _config = EnvGuard::set("XDG_CONFIG_HOME", config.path());
         let _path = EnvGuard::set("PATH", scratch.path());
+        let _home = EnvGuard::set("HOME", scratch.path());
 
-        assert_eq!(check_omarchy().level, Level::Optional);
+        assert_eq!(check_omarchy()[0].level, Level::Optional);
 
         let legacy = config.path().join("omarchy/current");
         std::fs::create_dir_all(&legacy).unwrap();
         std::fs::write(legacy.join("theme.name"), "gruvbox\n").unwrap();
         assert_eq!(
-            check_omarchy().level,
+            check_omarchy()[0].level,
             Level::Optional,
             "a stale legacy theme file alone must not be reported as Omarchy 3"
         );
@@ -1272,7 +1480,8 @@ mod tests {
         std::fs::write(&command, "#!/bin/sh\nprintf '3.4.0\\n'\n").unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let check = check_omarchy();
+        let checks = check_omarchy();
+        let check = &checks[0];
         assert_eq!(check.level, Level::Warning);
         assert!(check.message.contains("Omarchy 3"));
         assert_eq!(
@@ -1281,7 +1490,8 @@ mod tests {
         );
 
         std::fs::write(&command, "#!/bin/sh\nprintf '4.2.0-1\\n'\n").unwrap();
-        let check = check_omarchy();
+        let checks = check_omarchy();
+        let check = &checks[0];
         assert_eq!(check.level, Level::Warning);
         assert!(check.message.contains(OMAKVN_PLUGIN_ID));
 
@@ -1297,10 +1507,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             check_omarchy(),
-            Check::pass(format!(
+            vec![Check::pass(format!(
                 "Omarchy detected; {OMAKVN_PLUGIN_ID} {}",
                 crate::omarchy::OMAKVN_MIN_VERSION
-            ))
+            ))]
         );
     }
 

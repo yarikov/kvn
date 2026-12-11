@@ -14,9 +14,10 @@ use crate::ipc::IpcClient;
 const INTEGRATION_STATE_DIR: &str = "/var/lib/kvn";
 const OMARCHY_BACKUP_MARKER: &str = ".bak.before-kvn-tui";
 
-const OMARCHY_ARTIFACTS: [&str; 7] = [
+const OMARCHY_ARTIFACTS: [&str; 8] = [
     ".config/omarchy/plugins/yarikov.omakvn",
     ".local/bin/omarchy-launch-kvn-tui",
+    ".local/share/applications/kvn.desktop",
     ".local/share/applications/kvn-tui.desktop",
     ".local/share/icons/hicolor/scalable/apps/kvn-tui.svg",
     ".local/share/icons/kvn.svg",
@@ -327,9 +328,10 @@ mod tests {
 
     #[test]
     fn omarchy_integration_is_detected_from_any_trace_setup_leaves() {
-        let traces: [(&str, &str); 5] = [
+        let traces: [(&str, &str); 6] = [
             (".config/omarchy/plugins/yarikov.omakvn/manifest.json", "{}"),
             (".local/bin/omarchy-launch-kvn-tui", ""),
+            (".local/share/applications/kvn.desktop", ""),
             (
                 ".config/omarchy/shell.json",
                 r#"{"bar":{"layout":{"right":[{"id":"yarikov.omakvn"}]}}}"#,

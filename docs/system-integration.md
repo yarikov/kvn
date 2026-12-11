@@ -235,8 +235,10 @@ The launcher mode is `0755`.
   `jq` must be installed;
 - `~/.config/hypr/bindings.lua` — optional launcher binding;
 - `~/.config/hypr/hyprland.lua` — floating-window rule.
-- `~/.local/share/applications/kvn-tui.desktop` — Apps menu entry searchable by
-  `kvn`, `kvn-tui`, `vpn`, `tui`, `terminal`, and `sing-box`; it opens or focuses the TUI directly.
+- `~/.local/share/applications/kvn.desktop` — Apps menu entry searchable by
+  `kvn`, `kvn-tui`, `vpn`, `tui`, `terminal`, and `sing-box`. It opens or
+  focuses the TUI directly. Setup backs up and removes the old `kvn-tui.desktop` entry
+  and migrates its Dock pin in place.
 - Omarchy 4.6 draws the kvn shield in the active theme's colors. Choose
   **Papercraft** or **Arcade** under **Appearance → Icons**. Setup installs
   `kvn.svg.tpl` in each set under `~/.config/omarchy/icons/`.
@@ -285,6 +287,7 @@ launcher, Apps entry and icon, and finally deletes the backups as
 
 ```text
 ~/.local/bin/omarchy-launch-kvn-tui
+~/.local/share/applications/kvn.desktop
 ~/.local/share/applications/kvn-tui.desktop
 ~/.local/share/icons/kvn.svg
 ~/.config/omarchy/icons/papercraft/kvn.svg.tpl
