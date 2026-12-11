@@ -54,6 +54,17 @@ pub struct ConfigLoad {
     pub config: Config,
     pub profiles_error: Option<anyhow::Error>,
     pub settings_error: Option<anyhow::Error>,
+    pub(crate) source: ConfigSource,
+}
+
+#[derive(Debug)]
+pub(crate) enum ConfigSource {
+    Unresolved,
+    Combined,
+    Split {
+        profiles_missing: bool,
+        settings_missing: bool,
+    },
 }
 
 impl ConfigLoad {
@@ -72,12 +83,13 @@ impl ConfigLoad {
         }
     }
 
-    fn failed(error: anyhow::Error) -> Self {
+    fn failed(error: anyhow::Error, source: ConfigSource) -> Self {
         let settings_error = anyhow::anyhow!("{error:#}");
         Self {
             config: Config::default(),
             profiles_error: Some(error),
             settings_error: Some(settings_error),
+            source,
         }
     }
 }
@@ -121,7 +133,7 @@ fn is_combined(version: u32) -> bool {
     version <= LAST_COMBINED_SCHEMA_VERSION
 }
 
-fn read_optional(path: &Path) -> Result<Option<String>> {
+pub(crate) fn read_optional(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(contents) => Ok(Some(contents)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -264,14 +276,14 @@ pub fn load_config_read_only_at(paths: &ConfigPaths) -> ConfigLoad {
 pub fn load_config() -> ConfigLoad {
     match ConfigPaths::current() {
         Ok(paths) => load_config_files_at(&paths),
-        Err(error) => ConfigLoad::failed(error),
+        Err(error) => ConfigLoad::failed(error, ConfigSource::Unresolved),
     }
 }
 
 pub(crate) fn load_config_read_only() -> ConfigLoad {
     match ConfigPaths::current() {
         Ok(paths) => load_config_read_only_at(&paths),
-        Err(error) => ConfigLoad::failed(error),
+        Err(error) => ConfigLoad::failed(error, ConfigSource::Unresolved),
     }
 }
 
@@ -285,8 +297,9 @@ fn load_files(paths: &ConfigPaths, persistence: Persistence) -> ConfigLoad {
                     config,
                     profiles_error: None,
                     settings_error: None,
+                    source: ConfigSource::Combined,
                 },
-                Err(error) => ConfigLoad::failed(error),
+                Err(error) => ConfigLoad::failed(error, ConfigSource::Combined),
             }
         }
         (version, _) => load_split(paths, profiles, version, persistence),
@@ -361,6 +374,10 @@ fn load_split(
     persistence: Persistence,
 ) -> ConfigLoad {
     let mut settings = LoadedFile::read(&paths.settings);
+    let source = ConfigSource::Split {
+        profiles_missing: profiles.is_missing(),
+        settings_missing: settings.is_missing(),
+    };
     let first_run_settings = || Config::for_first_run().settings_document();
     if settings.is_missing() && profiles.error.is_some() {
         settings = LoadedFile::failed(anyhow::anyhow!(
@@ -406,6 +423,7 @@ fn load_split(
         config,
         profiles_error: profiles.error,
         settings_error: settings.error,
+        source,
     }
 }
 

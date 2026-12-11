@@ -62,12 +62,12 @@ atomic_replace() {
 }
 
 replace_if_changed() {
-  local source="$1" target="$2"
+  local source="$1" target="$2" backup_path="${3:-$2}"
   if [[ -f $target ]] && cmp -s -- "$source" "$target"; then
     rm -- "$source"
     return
   fi
-  backup_file "$target"
+  backup_file "$backup_path"
   atomic_replace "$source" "$target"
 }
 
@@ -101,27 +101,14 @@ EOF
 }
 
 install_desktop_entry() {
-  local desktop_entry="$HOME/.local/share/applications/kvn-tui.desktop"
+  local desktop_entry="$1"
+  local source=${KVN_DESKTOP_ENTRY_SOURCE:-$(dirname -- "${BASH_SOURCE[0]}")/kvn.desktop}
 
   echo "Installing or updating Apps launcher..."
   mkdir -p "$(dirname "$desktop_entry")"
   local tmp
   tmp=$(mktemp "${desktop_entry}.tmp.XXXXXX")
-  cat >"$tmp" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=kvn
-GenericName=VPN Client
-Comment=Terminal VPN client powered by sing-box
-Exec=omarchy-launch-or-focus-tui --app-id=org.omarchy.kvn-tui kvn
-TryExec=kvn
-Terminal=false
-Icon=kvn
-Categories=Network;Utility;
-Keywords=kvn;kvn-tui;VPN;TUI;Terminal;sing-box;
-StartupNotify=false
-EOF
-  chmod 0644 "$tmp"
+  install -m 0644 -- "$source" "$tmp"
   replace_if_changed "$tmp" "$desktop_entry"
 }
 
@@ -244,7 +231,8 @@ install_omarchy_v4() {
   local shell_config="$HOME/.config/omarchy/shell.json"
   local hypr_bindings="$HOME/.config/hypr/bindings.lua"
   local hypr_main="$HOME/.config/hypr/hyprland.lua"
-  local desktop_entry="$HOME/.local/share/applications/kvn-tui.desktop"
+  local desktop_entry="$HOME/.local/share/applications/kvn.desktop"
+  local legacy_desktop_entry="$HOME/.local/share/applications/kvn-tui.desktop"
   V4_LEGACY_ICON="$HOME/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"
   V4_ORIGINAL_ICON="$HOME/.local/share/icons/kvn.svg"
   V4_ICON_SETS="$HOME/.config/omarchy/icons"
@@ -255,11 +243,23 @@ install_omarchy_v4() {
     }
   done
 
-  V4_FILES=("$shell_config" "$hypr_bindings" "$hypr_main" "$desktop_entry"
+  local shell_config_target="$shell_config"
+  V4_FILES=("$shell_config")
+  if [[ -L $shell_config ]]; then
+    shell_config_target=$(readlink -e -- "$shell_config")
+    if [[ ! -w $(dirname -- "$shell_config_target") ]]; then
+      echo "Error: cannot update the linked Omarchy Shell config at $shell_config_target." >&2
+      return 1
+    fi
+    V4_FILES+=("$shell_config_target")
+  fi
+
+  V4_FILES+=("$hypr_bindings" "$hypr_main" "$desktop_entry" "$legacy_desktop_entry"
     "$HOME/.local/bin/omarchy-launch-kvn-tui" "$V4_LEGACY_ICON" "$V4_ORIGINAL_ICON"
     "$V4_ICON_SETS/papercraft/kvn.svg.tpl" "$V4_ICON_SETS/arcade/kvn.svg.tpl")
   V4_TRANSACTION_ACTIVE=1
   V4_TRANSACTION_DIR=$(mktemp -d)
+  V4_SHELL_CONFIG_TMP=""
   local index
   for index in "${!V4_FILES[@]}"; do
     file=${V4_FILES[index]}
@@ -290,6 +290,9 @@ install_omarchy_v4() {
   cleanup_v4() {
     local status=$?
     trap - EXIT
+    if [[ -n $V4_SHELL_CONFIG_TMP ]]; then
+      rm -f -- "$V4_SHELL_CONFIG_TMP" || true
+    fi
     if (( V4_TRANSACTION_ACTIVE && status != 0 )); then
       echo "Rolling back Omarchy 4 integration changes..." >&2
       rollback_v4
@@ -300,14 +303,26 @@ install_omarchy_v4() {
   trap cleanup_v4 EXIT
 
   echo "Adding kvn module to Omarchy Shell..."
-  local module tmp
+  local module
   install_omarchy_v4_plugin || return 1
   module='{"id":"yarikov.omakvn"}'
-  tmp=$(mktemp "${shell_config}.tmp.XXXXXX")
+  V4_SHELL_CONFIG_TMP=$(mktemp "${shell_config_target}.tmp.XXXXXX")
   jq --argjson module "$module" '
     def entry_id: if type == "object" then (.id // "") else tostring end;
     def kvn_entry: entry_id == "kvn-tui" or entry_id == "kvn.tui" or entry_id == "yarikov.omakvn";
-    .bar.layout.left = (.bar.layout.left // [])
+    def dock_pin_id: if type == "string" then gsub("^\\s+|\\s+$"; "") | rtrimstr(".desktop") else . end;
+    def migrate_kvn_pin:
+      if any((.dock.pinned? | arrays)[]; dock_pin_id == "kvn-tui") then
+        .dock.pinned |= reduce .[] as $pin ([];
+          ($pin | dock_pin_id) as $id
+          | if $id == "kvn-tui" or $id == "kvn" then
+              if index(["kvn"]) == null then . + ["kvn"] else . end
+            else
+              . + [$pin]
+            end)
+      else . end;
+    migrate_kvn_pin
+    | .bar.layout.left = (.bar.layout.left // [])
     | .bar.layout.center = (.bar.layout.center // [])
     | .bar.layout.right = (.bar.layout.right // [])
     | ([.bar.layout.left[], .bar.layout.center[], .bar.layout.right[]]
@@ -324,9 +339,10 @@ install_omarchy_v4() {
       else
         .bar.layout.right = (.bar.layout.right[0:$index] + [$entry] + .bar.layout.right[$index:])
       end
-  ' "$shell_config" >"$tmp"
-  jq -e '.version == 1 and (.bar.layout | type == "object")' "$tmp" >/dev/null
-  replace_if_changed "$tmp" "$shell_config"
+  ' "$shell_config_target" >"$V4_SHELL_CONFIG_TMP"
+  jq -e '.version == 1 and (.bar.layout | type == "object")' "$V4_SHELL_CONFIG_TMP" >/dev/null
+  replace_if_changed "$V4_SHELL_CONFIG_TMP" "$shell_config_target" "$shell_config"
+  V4_SHELL_CONFIG_TMP=""
 
   # Poke a live shell so the widget appears without a re-login: rescan picks
   # up the freshly installed plugin files, and `bar put` is an idempotent
@@ -342,7 +358,11 @@ install_omarchy_v4() {
 
   install_launcher
   install_app_icons
-  install_desktop_entry
+  install_desktop_entry "$desktop_entry"
+  if [[ -f $legacy_desktop_entry || -L $legacy_desktop_entry ]]; then
+    backup_file "$legacy_desktop_entry"
+    rm -f -- "$legacy_desktop_entry"
+  fi
 
   if grep -Fq -- "-- kvn-tui keybinding: begin" "$hypr_bindings" ||
     grep -Fq "omarchy-launch-kvn-tui" "$hypr_bindings"; then

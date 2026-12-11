@@ -7,7 +7,8 @@ SHELL_CONFIG="$HOME/.config/omarchy/shell.json"
 HYPR_BINDINGS="$HOME/.config/hypr/bindings.lua"
 HYPR_MAIN="$HOME/.config/hypr/hyprland.lua"
 LAUNCHER="$HOME/.local/bin/omarchy-launch-kvn-tui"
-DESKTOP_ENTRY="$HOME/.local/share/applications/kvn-tui.desktop"
+DESKTOP_ENTRY="$HOME/.local/share/applications/kvn.desktop"
+LEGACY_DESKTOP_ENTRY="$HOME/.local/share/applications/kvn-tui.desktop"
 APP_ICON="$HOME/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"
 changed=0
 
@@ -135,7 +136,7 @@ warn_about_unmanaged_binding() {
 
 remove_launcher_files() {
   local file
-  for file in "$LAUNCHER" "$DESKTOP_ENTRY" "$APP_ICON" \
+  for file in "$LAUNCHER" "$DESKTOP_ENTRY" "$LEGACY_DESKTOP_ENTRY" "$APP_ICON" \
     "$HOME/.local/share/icons/kvn.svg" \
     "$HOME/.config/omarchy/icons/"{papercraft,arcade}"/kvn.svg.tpl"; do
     if [[ -e $file || -L $file ]]; then

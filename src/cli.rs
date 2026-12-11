@@ -253,20 +253,11 @@ fn run_embedded_script_command(name: &str, mut command: std::process::Command) -
 }
 
 fn install_omarchy() -> Result<()> {
-    let assets = tempfile::tempdir().context("creating temporary directory for Omarchy icons")?;
-    for (name, contents) in [
-        ("kvn.svg", include_str!("../assets/icons/kvn.svg")),
-        (
-            "papercraft.svg.tpl",
-            include_str!("../assets/icons/papercraft.svg.tpl"),
-        ),
-        (
-            "arcade.svg.tpl",
-            include_str!("../assets/icons/arcade.svg.tpl"),
-        ),
-    ] {
+    let assets =
+        tempfile::tempdir().context("creating temporary directory for Omarchy launcher assets")?;
+    for (name, _, contents) in crate::omarchy::LAUNCHER_ASSETS {
         std::fs::write(assets.path().join(name), contents)
-            .with_context(|| format!("extracting Omarchy icon {name}"))?;
+            .with_context(|| format!("extracting Omarchy launcher asset {name}"))?;
     }
     let mut command = embedded_script_command(
         "setup-omarchy.sh",
@@ -274,6 +265,10 @@ fn install_omarchy() -> Result<()> {
         &[],
     );
     command.env("KVN_ICON_DIR", assets.path());
+    command.env(
+        "KVN_DESKTOP_ENTRY_SOURCE",
+        assets.path().join("kvn.desktop"),
+    );
     run_embedded_script_command("setup-omarchy.sh", command)
 }
 
@@ -945,7 +940,7 @@ mod tests {
     use super::*;
     use std::fs;
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
     use std::process::{Command as ProcessCommand, Stdio};
     use tempfile::TempDir;
@@ -1945,7 +1940,7 @@ esac
         assert!(launcher.contains("omarchy-launch-or-focus-tui"));
         assert!(launcher.contains("--app-id=org.omarchy.kvn-tui"));
         let desktop_entry =
-            fs::read_to_string(home.join(".local/share/applications/kvn-tui.desktop")).unwrap();
+            fs::read_to_string(home.join(".local/share/applications/kvn.desktop")).unwrap();
         for expected in [
             "Type=Application",
             "Name=kvn",
@@ -1963,20 +1958,11 @@ esac
             );
         }
         assert!(home.join("icons-refreshed").exists());
-        for (installed, source) in [
-            (".local/share/icons/kvn.svg", "kvn.svg"),
-            (
-                ".config/omarchy/icons/papercraft/kvn.svg.tpl",
-                "papercraft.svg.tpl",
-            ),
-            (".config/omarchy/icons/arcade/kvn.svg.tpl", "arcade.svg.tpl"),
-        ] {
-            let asset = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("assets/icons")
-                .join(source);
+        for (_, installed, contents) in crate::omarchy::LAUNCHER_ASSETS {
             assert_eq!(
                 fs::read(home.join(installed)).unwrap(),
-                fs::read(asset).unwrap()
+                contents,
+                "{installed}",
             );
         }
         let shell_backups = backup_files(&omarchy.join("shell.json"));
@@ -2039,11 +2025,24 @@ esac
     fn omarchy_v4_installer_upgrades_desktop_entry_idempotently() {
         let (root, home) = installer_fixture(4);
         write_omarchy_v4_config(&home);
-        let desktop_entry = home.join(".local/share/applications/kvn-tui.desktop");
+        let shell_config = home.join(".config/omarchy/shell.json");
+        let mut shell: serde_json::Value =
+            serde_json::from_slice(&fs::read(&shell_config).unwrap()).unwrap();
+        shell["dock"]["pinned"] =
+            serde_json::json!(["browser", "kvn-tui.desktop", "terminal", "kvn", "kvn-tui"]);
+        let original_shell = shell.to_string();
+        let shell_dotfile = home.join("dotfiles/shell.json");
+        fs::create_dir_all(shell_dotfile.parent().unwrap()).unwrap();
+        fs::remove_file(&shell_config).unwrap();
+        fs::write(&shell_dotfile, &original_shell).unwrap();
+        symlink(&shell_dotfile, &shell_config).unwrap();
+        let desktop_entry = home.join(".local/share/applications/kvn.desktop");
+        let legacy_desktop_entry = home.join(".local/share/applications/kvn-tui.desktop");
         let app_icon = home.join(".local/share/icons/hicolor/scalable/apps/kvn-tui.svg");
         fs::create_dir_all(desktop_entry.parent().unwrap()).unwrap();
         fs::create_dir_all(app_icon.parent().unwrap()).unwrap();
-        fs::write(&desktop_entry, "[Desktop Entry]\nName=Old kvn-tui\n").unwrap();
+        let original = "[Desktop Entry]\nName=Old kvn-tui\n";
+        fs::write(&legacy_desktop_entry, original).unwrap();
         fs::write(&app_icon, "<svg>old</svg>\n").unwrap();
 
         assert_success(&run_installer(&root, &home, "y\n\n"));
@@ -2051,11 +2050,31 @@ esac
         let contents = fs::read_to_string(&desktop_entry).unwrap();
         assert!(contents.contains("Name=kvn"));
         assert!(contents.contains("Keywords=kvn;kvn-tui;VPN;TUI;Terminal;sing-box;"));
-        assert_eq!(backup_files(&desktop_entry).len(), 1);
+        assert!(!legacy_desktop_entry.exists());
+        let backups = backup_files(&legacy_desktop_entry);
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read_to_string(&backups[0]).unwrap(), original);
         assert!(!app_icon.exists());
+        assert_eq!(fs::read_link(&shell_config).unwrap(), shell_dotfile);
+        let config_backups = backup_files(&shell_config);
+        assert_eq!(config_backups.len(), 1);
+        assert_eq!(
+            fs::read_to_string(&config_backups[0]).unwrap(),
+            original_shell
+        );
+        let migrated_shell = fs::read(&shell_dotfile).unwrap();
+        let shell: serde_json::Value = serde_json::from_slice(&migrated_shell).unwrap();
+        assert_eq!(
+            shell["dock"]["pinned"],
+            serde_json::json!(["browser", "kvn", "terminal"])
+        );
 
         assert_success(&run_installer(&root, &home, ""));
-        assert_eq!(backup_files(&desktop_entry).len(), 1);
+        assert_eq!(fs::read_link(&shell_config).unwrap(), shell_dotfile);
+        assert_eq!(fs::read(&shell_dotfile).unwrap(), migrated_shell);
+        assert_eq!(backup_files(&shell_config), config_backups);
+        assert_eq!(backup_files(&legacy_desktop_entry), backups);
+        assert!(backup_files(&desktop_entry).is_empty());
         assert!(backup_files(&app_icon).is_empty());
     }
 
@@ -2208,7 +2227,7 @@ esac
             &root.path().join("bin/hyprctl"),
             "#!/bin/bash\ncase ${1:-} in\nconfigerrors) marker=$HOME/.hypr-errors-seen; if [[ -e $marker ]]; then echo 'new error'; else touch $marker; fi;;\nreload) exit 0;;\nesac\n",
         );
-        let desktop_entry = home.join(".local/share/applications/kvn-tui.desktop");
+        let desktop_entry = home.join(".local/share/applications/kvn.desktop");
         let app_icon = home.join(".local/share/icons/hicolor/scalable/apps/kvn-tui.svg");
 
         let output = run_installer(&root, &home, "n\n");
@@ -2222,24 +2241,69 @@ esac
     fn omarchy_v4_failure_restores_existing_desktop_entry() {
         let (root, home) = installer_fixture(4);
         write_omarchy_v4_config(&home);
+        let shell_config = home.join(".config/omarchy/shell.json");
+        let original_shell = r#"{"version":1,"dock":{"pinned":["browser","kvn-tui","terminal"]}}"#;
+        let shell_dotfile = home.join("dotfiles/shell.json");
+        let link_target = Path::new("../../dotfiles/shell.json");
+        fs::create_dir_all(shell_dotfile.parent().unwrap()).unwrap();
+        fs::remove_file(&shell_config).unwrap();
+        fs::write(&shell_dotfile, original_shell).unwrap();
+        symlink(link_target, &shell_config).unwrap();
         write_executable(
             &root.path().join("bin/hyprctl"),
             "#!/bin/bash\ncase ${1:-} in\nconfigerrors) marker=$HOME/.hypr-errors-seen; if [[ -e $marker ]]; then echo 'new error'; else touch $marker; fi;;\nreload) exit 0;;\nesac\n",
         );
-        let desktop_entry = home.join(".local/share/applications/kvn-tui.desktop");
+        let desktop_entry = home.join(".local/share/applications/kvn.desktop");
+        let legacy_desktop_entry = home.join(".local/share/applications/kvn-tui.desktop");
         let app_icon = home.join(".local/share/icons/hicolor/scalable/apps/kvn-tui.svg");
         fs::create_dir_all(desktop_entry.parent().unwrap()).unwrap();
         fs::create_dir_all(app_icon.parent().unwrap()).unwrap();
-        let original = "[Desktop Entry]\nName=Personal kvn-tui\n";
+        let original = "[Desktop Entry]\nName=Personal kvn\n";
+        let legacy_original = "[Desktop Entry]\nName=Personal kvn-tui\n";
         let original_icon = "<svg>personal</svg>\n";
         fs::write(&desktop_entry, original).unwrap();
+        fs::write(&legacy_desktop_entry, legacy_original).unwrap();
         fs::write(&app_icon, original_icon).unwrap();
 
         let output = run_installer(&root, &home, "n\n");
 
         assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Hyprland reported new config errors")
+        );
+        assert_eq!(fs::read_link(shell_config).unwrap(), link_target);
+        assert_eq!(fs::read_to_string(shell_dotfile).unwrap(), original_shell);
         assert_eq!(fs::read_to_string(desktop_entry).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(legacy_desktop_entry).unwrap(),
+            legacy_original
+        );
         assert_eq!(fs::read_to_string(app_icon).unwrap(), original_icon);
+    }
+
+    #[test]
+    fn omarchy_invalid_linked_shell_config_leaves_no_temporary_copy() {
+        let (root, home) = installer_fixture(4);
+        write_omarchy_v4_config(&home);
+        let shell_config = home.join(".config/omarchy/shell.json");
+        let dotfiles = home.join("dotfiles");
+        let dotfile = dotfiles.join("shell.json");
+        let original = r#"{"version":2,"dock":{"pinned":["kvn-tui"]}}"#;
+        fs::create_dir_all(&dotfiles).unwrap();
+        fs::write(&dotfile, original).unwrap();
+        fs::remove_file(&shell_config).unwrap();
+        symlink(&dotfile, &shell_config).unwrap();
+
+        let output = run_installer(&root, &home, "n\n");
+
+        assert!(!output.status.success());
+        assert_eq!(fs::read_link(shell_config).unwrap(), dotfile);
+        assert_eq!(fs::read_to_string(&dotfile).unwrap(), original);
+        let remaining: Vec<_> = fs::read_dir(dotfiles)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(remaining, vec![dotfile]);
     }
 
     #[test]
@@ -2285,6 +2349,11 @@ esac
         let shell_config = home.join(".config/omarchy/shell.json");
         let hypr = home.join(".config/hypr");
         assert_success(&run_installer(&root, &home, "y\n\n"));
+        fs::write(
+            home.join(".local/share/applications/kvn-tui.desktop"),
+            "[Desktop Entry]\nName=Old kvn-tui\n",
+        )
+        .unwrap();
 
         assert_success(&run_omarchy_removal(&root, &home));
 
@@ -2309,6 +2378,7 @@ esac
         for path in [
             ".config/omarchy/plugins/yarikov.omakvn",
             ".local/bin/omarchy-launch-kvn-tui",
+            ".local/share/applications/kvn.desktop",
             ".local/share/applications/kvn-tui.desktop",
             ".local/share/icons/hicolor/scalable/apps/kvn-tui.svg",
             ".local/share/icons/kvn.svg",
@@ -2463,12 +2533,15 @@ esac
         fs::write(&legacy, "legacy").unwrap();
         fs::write(&timestamped, "timestamped").unwrap();
         fs::write(&unrelated, "keep").unwrap();
-        let desktop_entry = home.join(".local/share/applications/kvn-tui.desktop");
-        fs::create_dir_all(desktop_entry.parent().unwrap()).unwrap();
-        fs::write(&desktop_entry, "active").unwrap();
-        let desktop_backup =
-            desktop_entry.with_file_name("kvn-tui.desktop.bak.before-kvn-tui.20260821143012");
-        fs::write(&desktop_backup, "backup").unwrap();
+        let applications = home.join(".local/share/applications");
+        fs::create_dir_all(&applications).unwrap();
+        let desktops = ["kvn.desktop", "kvn-tui.desktop"].map(|name| {
+            let entry = applications.join(name);
+            let backup = applications.join(format!("{name}.bak.before-kvn-tui.20260821143012"));
+            fs::write(&entry, "active").unwrap();
+            fs::write(&backup, "backup").unwrap();
+            (entry, backup)
+        });
         let app_icon = home.join(".local/share/icons/hicolor/scalable/apps/kvn-tui.svg");
         fs::create_dir_all(app_icon.parent().unwrap()).unwrap();
         fs::write(&app_icon, "active").unwrap();
@@ -2499,8 +2572,10 @@ esac
         assert!(!legacy.exists());
         assert!(!timestamped.exists());
         assert!(unrelated.exists());
-        assert!(desktop_entry.exists());
-        assert!(!desktop_backup.exists());
+        for (entry, backup) in desktops {
+            assert!(entry.exists());
+            assert!(!backup.exists());
+        }
         assert!(app_icon.exists());
         assert!(!icon_backup.exists());
         assert!(plugin.exists(), "bar plugin directory should be preserved");
