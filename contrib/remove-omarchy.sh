@@ -136,9 +136,7 @@ warn_about_unmanaged_binding() {
 
 remove_launcher_files() {
   local file
-  for file in "$LAUNCHER" "$DESKTOP_ENTRY" "$LEGACY_DESKTOP_ENTRY" "$APP_ICON" \
-    "$HOME/.local/share/icons/kvn.svg" \
-    "$HOME/.config/omarchy/icons/"{papercraft,arcade}"/kvn.svg.tpl"; do
+  for file in "$LAUNCHER" "$DESKTOP_ENTRY" "$LEGACY_DESKTOP_ENTRY" "$APP_ICON"; do
     if [[ -e $file || -L $file ]]; then
       rm -f -- "$file"
       echo "Removed $file"

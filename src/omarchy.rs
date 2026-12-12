@@ -31,30 +31,10 @@ pub fn theme_colors_path() -> Option<PathBuf> {
     Some(omarchy_current_dir()?.join("theme").join("colors.toml"))
 }
 
-pub(crate) const LAUNCHER_ASSETS: [(&str, &str, &[u8]); 4] = [
-    (
-        "kvn.desktop",
-        ".local/share/applications/kvn.desktop",
-        include_bytes!("../contrib/kvn.desktop"),
-    ),
-    (
-        "kvn.svg",
-        ".local/share/icons/kvn.svg",
-        include_bytes!("../assets/icons/kvn.svg"),
-    ),
-    (
-        "papercraft.svg.tpl",
-        ".config/omarchy/icons/papercraft/kvn.svg.tpl",
-        include_bytes!("../assets/icons/papercraft.svg.tpl"),
-    ),
-    (
-        "arcade.svg.tpl",
-        ".config/omarchy/icons/arcade/kvn.svg.tpl",
-        include_bytes!("../assets/icons/arcade.svg.tpl"),
-    ),
-];
+pub(crate) const LAUNCHER_DESKTOP_PATH: &str = ".local/share/applications/kvn.desktop";
+pub(crate) const LAUNCHER_DESKTOP_ENTRY: &[u8] = include_bytes!("../contrib/kvn.desktop");
 
-pub(crate) fn launcher_assets_need_update(home: &Path) -> bool {
+pub(crate) fn launcher_needs_update(home: &Path) -> bool {
     let legacy_desktop = home.join(".local/share/applications/kvn-tui.desktop");
     if legacy_desktop.is_file() || legacy_desktop.is_symlink() {
         return true;
@@ -62,16 +42,11 @@ pub(crate) fn launcher_assets_need_update(home: &Path) -> bool {
 
     let launcher = home.join(".local/bin/omarchy-launch-kvn-tui");
     let legacy_icon = home.join(".local/share/icons/hicolor/scalable/apps/kvn-tui.svg");
-    let installed = launcher.exists()
-        || legacy_icon.exists()
-        || LAUNCHER_ASSETS
-            .iter()
-            .any(|(_, path, _)| home.join(path).exists());
+    let desktop = home.join(LAUNCHER_DESKTOP_PATH);
+    let installed = launcher.exists() || legacy_icon.exists() || desktop.exists();
     installed
-        && LAUNCHER_ASSETS.iter().any(|(_, path, expected)| {
-            let path = home.join(path);
-            !path.is_file() || !std::fs::read(path).is_ok_and(|contents| contents == *expected)
-        })
+        && (!desktop.is_file()
+            || !std::fs::read(desktop).is_ok_and(|contents| contents == LAUNCHER_DESKTOP_ENTRY))
 }
 
 pub const OMAKVN_PLUGIN_ID: &str = "yarikov.omakvn";

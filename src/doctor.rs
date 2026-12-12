@@ -880,7 +880,7 @@ fn check_omarchy() -> Vec<Check> {
         (theme, _) => check_omarchy_integration(
             theme,
             crate::omarchy::installed_omakvn(),
-            dirs::home_dir().is_some_and(|home| crate::omarchy::launcher_assets_need_update(&home)),
+            dirs::home_dir().is_some_and(|home| crate::omarchy::launcher_needs_update(&home)),
         ),
     }
 }
@@ -926,7 +926,7 @@ fn check_omarchy_integration(
     if launcher_files_need_update {
         checks.push(Check::warning(
             "kvn launcher files need an update",
-            "Run `kvn setup --omarchy` to update the app launcher and icons.",
+            "Run `kvn setup --omarchy` to update the app launcher.",
         ));
     }
     checks
@@ -1388,30 +1388,20 @@ mod tests {
         assert_eq!(installed.level, Level::Pass);
         assert!(installed.message.contains("active theme: tokyo-night"));
 
-        for (_, path, contents) in crate::omarchy::LAUNCHER_ASSETS {
-            let path = scratch.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, contents).unwrap();
-        }
+        let desktop = scratch.path().join(crate::omarchy::LAUNCHER_DESKTOP_PATH);
+        fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        fs::write(&desktop, crate::omarchy::LAUNCHER_DESKTOP_ENTRY).unwrap();
         assert_eq!(check_omarchy(), vec![installed.clone()]);
 
         let warning = Check::warning(
             "kvn launcher files need an update",
-            "Run `kvn setup --omarchy` to update the app launcher and icons.",
+            "Run `kvn setup --omarchy` to update the app launcher.",
         );
-        for (_, path, contents) in crate::omarchy::LAUNCHER_ASSETS {
-            let path = scratch.path().join(path);
-            let mut changed = contents.to_vec();
-            changed.push(b'\n');
-            fs::write(&path, changed).unwrap();
-            assert_eq!(
-                check_omarchy(),
-                vec![installed.clone(), warning.clone()],
-                "{}",
-                path.display(),
-            );
-            fs::write(path, contents).unwrap();
-        }
+        let mut changed_desktop = crate::omarchy::LAUNCHER_DESKTOP_ENTRY.to_vec();
+        changed_desktop.push(b'\n');
+        fs::write(&desktop, changed_desktop).unwrap();
+        assert_eq!(check_omarchy(), vec![installed.clone(), warning.clone()]);
+        fs::write(&desktop, crate::omarchy::LAUNCHER_DESKTOP_ENTRY).unwrap();
 
         let applications = scratch.path().join(".local/share/applications");
         let legacy_desktop = applications.join("kvn-tui.desktop");
@@ -1419,7 +1409,10 @@ mod tests {
         assert_eq!(check_omarchy(), vec![installed.clone(), warning.clone()]);
         fs::remove_file(legacy_desktop).unwrap();
 
-        fs::remove_file(applications.join("kvn.desktop")).unwrap();
+        let launcher = scratch.path().join(".local/bin/omarchy-launch-kvn-tui");
+        fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        fs::write(launcher, "#!/bin/bash\n").unwrap();
+        fs::remove_file(desktop).unwrap();
         assert_eq!(check_omarchy(), vec![installed.clone(), warning]);
 
         fs::remove_file(plugin.join("manifest.json")).unwrap();

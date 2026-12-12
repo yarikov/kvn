@@ -240,9 +240,16 @@ The launcher mode is `0755`.
   focuses the TUI directly. Setup backs up and removes the old `kvn-tui.desktop` entry
   and migrates its Dock pin in place.
 - Omarchy 4.6 draws the kvn shield in the active theme's colors. Choose
-  **Papercraft** or **Arcade** under **Appearance → Icons**. Setup installs
-  `kvn.svg.tpl` in each set under `~/.config/omarchy/icons/`.
-  **Original** and older Omarchy versions use a scalable SVG of the Papercraft shield in fixed Tokyo Night colors.
+  **Papercraft** or **Arcade** under **Appearance → Icons**. The kvn package
+  installs the templates at `/usr/share/omarchy/icons/papercraft/kvn.svg.tpl`
+  and `/usr/share/omarchy/icons/arcade/kvn.svg.tpl`.
+  The kvn package installs the default SVG at
+  `/usr/share/icons/hicolor/scalable/apps/kvn.svg` for **Original**, icon sets
+  without a kvn template, and older Omarchy versions. For a manual installation,
+  install `kvn.svg` from the release archive or `assets/icons/` in the source
+  tree to `/usr/local/share/icons/hicolor/scalable/apps/kvn.svg`. For themed
+  icons, copy `papercraft.svg.tpl` and `arcade.svg.tpl` to the corresponding
+  directories under `~/.config/omarchy/icons/` as `kvn.svg.tpl`.
 
 When `omarchy-shell` is running, the installer also triggers a plugin rescan
 and an idempotent `omarchy bar put yarikov.omakvn` so the widget appears without a
@@ -282,16 +289,14 @@ directly when no live Omarchy Shell answers and the directory is an omakvn
 checkout), drops the kvn widget from `~/.config/omarchy/shell.json`, deletes the
 `-- kvn-tui keybinding` block from `~/.config/hypr/bindings.lua` and the
 `-- kvn-tui window rule` block from `~/.config/hypr/hyprland.lua`, removes the
-launcher, Apps entry and icon, and finally deletes the backups as
+launcher, Apps entries and legacy icon, and finally deletes the backups as
 `--omarchy-backups` does:
 
 ```text
 ~/.local/bin/omarchy-launch-kvn-tui
 ~/.local/share/applications/kvn.desktop
 ~/.local/share/applications/kvn-tui.desktop
-~/.local/share/icons/kvn.svg
-~/.config/omarchy/icons/papercraft/kvn.svg.tpl
-~/.config/omarchy/icons/arcade/kvn.svg.tpl
+~/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg
 ```
 
 A kvn shortcut added by hand outside those blocks is reported, not edited.

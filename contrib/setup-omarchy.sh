@@ -112,27 +112,6 @@ install_desktop_entry() {
   replace_if_changed "$tmp" "$desktop_entry"
 }
 
-install_app_icons() {
-  local assets=${KVN_ICON_DIR:-$(dirname -- "${BASH_SOURCE[0]}")/../assets/icons}
-  local source target tmp set
-  echo "Installing or updating Apps icons..."
-  for set in original papercraft arcade; do
-    if [[ $set == original ]]; then
-      source="$assets/kvn.svg"
-      target="$V4_ORIGINAL_ICON"
-    else
-      source="$assets/$set.svg.tpl"
-      target="$V4_ICON_SETS/$set/kvn.svg.tpl"
-    fi
-    mkdir -p -- "$(dirname -- "$target")"
-    tmp=$(mktemp "${target}.tmp.XXXXXX")
-    install -m 0644 -- "$source" "$tmp"
-    replace_if_changed "$tmp" "$target"
-  done
-
-  rm -f -- "$V4_LEGACY_ICON"
-}
-
 detect_omarchy_major() {
   command -v omarchy >/dev/null 2>&1 || {
     echo "Error: omarchy command not found." >&2
@@ -233,9 +212,7 @@ install_omarchy_v4() {
   local hypr_main="$HOME/.config/hypr/hyprland.lua"
   local desktop_entry="$HOME/.local/share/applications/kvn.desktop"
   local legacy_desktop_entry="$HOME/.local/share/applications/kvn-tui.desktop"
-  V4_LEGACY_ICON="$HOME/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"
-  V4_ORIGINAL_ICON="$HOME/.local/share/icons/kvn.svg"
-  V4_ICON_SETS="$HOME/.config/omarchy/icons"
+  local legacy_icon="$HOME/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"
   for file in "$shell_config" "$hypr_bindings" "$hypr_main"; do
     [[ -f $file ]] || {
       echo "Error: required Omarchy 4 config not found: $file" >&2
@@ -255,8 +232,7 @@ install_omarchy_v4() {
   fi
 
   V4_FILES+=("$hypr_bindings" "$hypr_main" "$desktop_entry" "$legacy_desktop_entry"
-    "$HOME/.local/bin/omarchy-launch-kvn-tui" "$V4_LEGACY_ICON" "$V4_ORIGINAL_ICON"
-    "$V4_ICON_SETS/papercraft/kvn.svg.tpl" "$V4_ICON_SETS/arcade/kvn.svg.tpl")
+    "$HOME/.local/bin/omarchy-launch-kvn-tui" "$legacy_icon")
   V4_TRANSACTION_ACTIVE=1
   V4_TRANSACTION_DIR=$(mktemp -d)
   V4_SHELL_CONFIG_TMP=""
@@ -357,7 +333,7 @@ install_omarchy_v4() {
   fi
 
   install_launcher
-  install_app_icons
+  rm -f -- "$legacy_icon"
   install_desktop_entry "$desktop_entry"
   if [[ -f $legacy_desktop_entry || -L $legacy_desktop_entry ]]; then
     backup_file "$legacy_desktop_entry"
