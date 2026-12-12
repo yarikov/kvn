@@ -14,15 +14,12 @@ use crate::ipc::IpcClient;
 const INTEGRATION_STATE_DIR: &str = "/var/lib/kvn";
 const OMARCHY_BACKUP_MARKER: &str = ".bak.before-kvn-tui";
 
-const OMARCHY_ARTIFACTS: [&str; 8] = [
+const OMARCHY_ARTIFACTS: [&str; 5] = [
     ".config/omarchy/plugins/yarikov.omakvn",
     ".local/bin/omarchy-launch-kvn-tui",
     ".local/share/applications/kvn.desktop",
     ".local/share/applications/kvn-tui.desktop",
     ".local/share/icons/hicolor/scalable/apps/kvn-tui.svg",
-    ".local/share/icons/kvn.svg",
-    ".config/omarchy/icons/papercraft/kvn.svg.tpl",
-    ".config/omarchy/icons/arcade/kvn.svg.tpl",
 ];
 
 const OMARCHY_EDITED_FILES: [(&str, &[&str]); 3] = [
@@ -34,15 +31,12 @@ const OMARCHY_EDITED_FILES: [(&str, &[&str]); 3] = [
     (".config/hypr/hyprland.lua", &["-- kvn-tui "]),
 ];
 
-const OMARCHY_BACKUP_DIRS: [&str; 8] = [
+const OMARCHY_BACKUP_DIRS: [&str; 5] = [
     ".config/omarchy",
     ".config/hypr",
     ".config/waybar",
     ".local/share/applications",
     ".local/share/icons/hicolor/scalable/apps",
-    ".local/share/icons",
-    ".config/omarchy/icons/papercraft",
-    ".config/omarchy/icons/arcade",
 ];
 
 #[derive(Debug, PartialEq, Eq)]

@@ -43,6 +43,7 @@ jobs:
           cp target/release/kvn "$PACKAGE_DIR/"
           ln -s kvn "$PACKAGE_DIR/kvn-tui"
           cp contrib/kvn-tui.service contrib/kvn-tui-sing-box-capabilities.hook LICENSE "$PACKAGE_DIR/"
+          cp assets/icons/{kvn.svg,papercraft.svg.tpl,arcade.svg.tpl} "$PACKAGE_DIR/"
           tar czf "${PACKAGE_DIR}.tar.gz" "$PACKAGE_DIR"
           if [[ "$ARCH" == x86_64 ]]; then
             cp "${PACKAGE_DIR}.tar.gz" "kvn-tui-${SUFFIX}.tar.gz"

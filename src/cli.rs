@@ -253,22 +253,17 @@ fn run_embedded_script_command(name: &str, mut command: std::process::Command) -
 }
 
 fn install_omarchy() -> Result<()> {
-    let assets =
-        tempfile::tempdir().context("creating temporary directory for Omarchy launcher assets")?;
-    for (name, _, contents) in crate::omarchy::LAUNCHER_ASSETS {
-        std::fs::write(assets.path().join(name), contents)
-            .with_context(|| format!("extracting Omarchy launcher asset {name}"))?;
-    }
+    let directory =
+        tempfile::tempdir().context("creating temporary directory for Omarchy launcher")?;
+    let desktop_entry = directory.path().join("kvn.desktop");
+    std::fs::write(&desktop_entry, crate::omarchy::LAUNCHER_DESKTOP_ENTRY)
+        .context("extracting Omarchy launcher kvn.desktop")?;
     let mut command = embedded_script_command(
         "setup-omarchy.sh",
         include_str!("../contrib/setup-omarchy.sh"),
         &[],
     );
-    command.env("KVN_ICON_DIR", assets.path());
-    command.env(
-        "KVN_DESKTOP_ENTRY_SOURCE",
-        assets.path().join("kvn.desktop"),
-    );
+    command.env("KVN_DESKTOP_ENTRY_SOURCE", desktop_entry);
     run_embedded_script_command("setup-omarchy.sh", command)
 }
 
@@ -1958,13 +1953,7 @@ esac
             );
         }
         assert!(home.join("icons-refreshed").exists());
-        for (_, installed, contents) in crate::omarchy::LAUNCHER_ASSETS {
-            assert_eq!(
-                fs::read(home.join(installed)).unwrap(),
-                contents,
-                "{installed}",
-            );
-        }
+        assert!(!omarchy.join("icons").exists());
         let shell_backups = backup_files(&omarchy.join("shell.json"));
         assert_eq!(shell_backups.len(), 1);
         assert!(
@@ -2381,9 +2370,6 @@ esac
             ".local/share/applications/kvn.desktop",
             ".local/share/applications/kvn-tui.desktop",
             ".local/share/icons/hicolor/scalable/apps/kvn-tui.svg",
-            ".local/share/icons/kvn.svg",
-            ".config/omarchy/icons/papercraft/kvn.svg.tpl",
-            ".config/omarchy/icons/arcade/kvn.svg.tpl",
         ] {
             assert!(!home.join(path).exists(), "{path} was not removed");
         }
