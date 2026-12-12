@@ -11,6 +11,7 @@ FILES=(
   "${HOME}/.config/hypr/autostart.conf"
   "${HOME}/.config/hypr/bindings.conf"
   "${HOME}/.config/hypr/hyprland.conf"
+  "${HOME}/.local/bin/omarchy-launch-kvn-tui"
   "${HOME}/.local/share/applications/kvn.desktop"
   "${HOME}/.local/share/applications/kvn-tui.desktop"
   "${HOME}/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"

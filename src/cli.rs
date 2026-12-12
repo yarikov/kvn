@@ -1923,27 +1923,23 @@ esac
         let bindings = fs::read_to_string(hypr.join("bindings.lua")).unwrap();
         assert_eq!(bindings.matches("-- kvn-tui keybinding: begin").count(), 1);
         assert!(bindings.contains(r#"hl.unbind("SUPER + CTRL + K")"#));
-        assert!(bindings.contains("omarchy-launch-kvn-tui"));
+        assert!(bindings.contains(r#"o.bind("SUPER + CTRL + K", "kvn VPN client", [=["#));
         let rules = fs::read_to_string(hypr.join("hyprland.lua")).unwrap();
         assert_eq!(rules.matches("-- kvn-tui window rule: begin").count(), 1);
-        assert!(rules.contains(r#"o.window("^org\\.omarchy\\.kvn-tui$""#));
+        assert!(rules.contains(r#"o.window("^yarikov\\.kvn$""#));
 
-        let launcher = fs::read_to_string(home.join(".local/bin/omarchy-launch-kvn-tui")).unwrap();
-        assert!(launcher.contains("omarchy/plugins/yarikov.omakvn"));
-        assert!(launcher.contains("$plugin_dir/manifest.json"));
-        assert!(launcher.contains("omarchy-shell shell summon yarikov.omakvn '{}'"));
-        assert!(launcher.contains("omarchy-launch-or-focus-tui"));
-        assert!(launcher.contains("--app-id=org.omarchy.kvn-tui"));
+        assert!(!home.join(".local/bin").exists());
         let desktop_entry =
             fs::read_to_string(home.join(".local/share/applications/kvn.desktop")).unwrap();
         for expected in [
             "Type=Application",
             "Name=kvn",
             "GenericName=VPN Client",
-            "Exec=omarchy-launch-or-focus-tui --app-id=org.omarchy.kvn-tui kvn",
+            r#"Exec=omarchy-launch-or-focus "^yarikov[.]kvn\\$" "omarchy-launch-tui --app-id=yarikov.kvn kvn""#,
             "TryExec=kvn",
             "Terminal=false",
             "Icon=kvn",
+            "StartupWMClass=yarikov.kvn",
             "Categories=Network;Utility;",
             "Keywords=kvn;kvn-tui;VPN;TUI;Terminal;sing-box;",
         ] {
@@ -1992,22 +1988,249 @@ esac
     }
 
     #[test]
-    fn omarchy_v4_installer_upgrades_existing_tui_launcher() {
+    fn omarchy_v4_installer_migrates_the_managed_launcher_shortcut() {
+        let (root, home) = installer_fixture(4);
+        write_omarchy_v4_config(&home);
+        let legacy_launcher = home.join(".local/bin/omarchy-launch-kvn-tui");
+        fs::create_dir_all(legacy_launcher.parent().unwrap()).unwrap();
+        fs::write(&legacy_launcher, "#!/bin/bash\n").unwrap();
+        let bindings = home.join(".config/hypr/bindings.lua");
+        let original = "-- kvn-tui keybinding: begin\n\
+            hl.unbind(\"SUPER + SHIFT + V\")\n\
+            o.bind(\"SUPER + SHIFT + V\", \"kvn VPN client\", \"omarchy-launch-kvn-tui\")\n\
+            -- kvn-tui keybinding: end\n\
+            -- personal shortcuts\n";
+        fs::write(&bindings, original).unwrap();
+
+        fs::set_permissions(&bindings, fs::Permissions::from_mode(0o444)).unwrap();
+        let read_only = run_installer(&root, &home, "");
+        fs::set_permissions(&bindings, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_success(&read_only);
+        assert_eq!(fs::read_to_string(&bindings).unwrap(), original);
+        assert!(legacy_launcher.is_file());
+
+        for suffix in [".bak.before-kvn-tui", ".bak.before-kvn-tui.20261212090000"] {
+            let backup = legacy_launcher.with_file_name(format!("omarchy-launch-kvn-tui{suffix}"));
+            fs::write(backup, "old backup").unwrap();
+        }
+        let unrelated =
+            legacy_launcher.with_file_name("omarchy-launch-kvn-tui.bak.before-kvn-tui.notes");
+        fs::write(&unrelated, "user notes").unwrap();
+
+        assert_success(&run_installer(&root, &home, ""));
+        let updated = fs::read_to_string(&bindings).unwrap();
+        assert!(updated.contains(r#"hl.unbind("SUPER + SHIFT + V")"#));
+        assert!(updated.contains(r#"o.bind("SUPER + SHIFT + V", "kvn VPN client", [=["#));
+        assert!(updated.ends_with("-- kvn-tui keybinding: end\n-- personal shortcuts\n"));
+        assert!(!updated.contains("omarchy-launch-kvn-tui"));
+        assert!(!legacy_launcher.exists());
+        assert_eq!(backup_files(&legacy_launcher), vec![unrelated]);
+        assert_eq!(
+            fs::read_to_string(&backup_files(&bindings)[0]).unwrap(),
+            original
+        );
+
+        assert_success(&run_installer(&root, &home, ""));
+        assert_eq!(fs::read_to_string(&bindings).unwrap(), updated);
+        assert_eq!(backup_files(&bindings).len(), 1);
+    }
+
+    #[test]
+    fn omarchy_v4_installer_leaves_legacy_launcher_files_in_a_read_only_directory() {
+        let (root, home) = installer_fixture(4);
+        write_omarchy_v4_config(&home);
+        let bin = home.join(".local/bin");
+        fs::create_dir_all(&bin).unwrap();
+        let launcher = bin.join("omarchy-launch-kvn-tui");
+        let backup = bin.join("omarchy-launch-kvn-tui.bak.before-kvn-tui.20261212090000");
+        fs::write(&launcher, "#!/bin/bash\n").unwrap();
+        fs::write(&backup, "old backup").unwrap();
+
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o555)).unwrap();
+        let output = run_installer(&root, &home, "n\n");
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_success(&output);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("keeping legacy kvn launcher files"),
+            "{stderr}"
+        );
+        assert!(launcher.is_file());
+        assert!(backup.is_file());
+        assert!(home.join(crate::omarchy::LAUNCHER_DESKTOP_PATH).is_file());
+
+        assert_success(&run_installer(&root, &home, "n\n"));
+        assert!(!launcher.exists());
+        assert!(backup_files(&launcher).is_empty());
+    }
+
+    #[test]
+    fn omarchy_v4_installer_keeps_the_launcher_referenced_by_a_manual_shortcut() {
         let (root, home) = installer_fixture(4);
         write_omarchy_v4_config(&home);
         let launcher = home.join(".local/bin/omarchy-launch-kvn-tui");
         fs::create_dir_all(launcher.parent().unwrap()).unwrap();
-        fs::write(
-            &launcher,
-            "#!/bin/bash\nexec omarchy-launch-or-focus-tui --app-id=org.omarchy.kvn-tui kvn-tui\n",
-        )
-        .unwrap();
+        fs::write(&launcher, "#!/bin/bash\n").unwrap();
+        let bindings = home.join(".config/hypr/bindings.lua");
+        let shortcut = r#"o.bind("SUPER + CTRL + K", "kvn", "omarchy-launch-kvn-tui")"#;
+        fs::write(&bindings, shortcut).unwrap();
 
-        assert_success(&run_installer(&root, &home, "n\n"));
+        let output = run_installer(&root, &home, "");
+        assert_success(&output);
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("still references a legacy launcher")
+        );
+        assert_eq!(fs::read_to_string(launcher).unwrap(), "#!/bin/bash\n");
+        assert_eq!(fs::read_to_string(bindings).unwrap(), shortcut);
+    }
 
-        let contents = fs::read_to_string(&launcher).unwrap();
-        assert!(contents.contains("omarchy-shell shell summon yarikov.omakvn '{}'"));
-        assert_eq!(backup_files(&launcher).len(), 1);
+    #[test]
+    fn omarchy_v4_installer_refreshes_the_managed_inline_keybinding() {
+        let (root, home) = installer_fixture(4);
+        write_omarchy_v4_config(&home);
+        assert_success(&run_installer(&root, &home, "y\nSUPER SHIFT, V\n"));
+        let bindings = home.join(".config/hypr/bindings.lua");
+        let current = fs::read_to_string(&bindings).unwrap();
+        let (_, binding) = current.split_once("[=[").unwrap();
+        let (command, _) = binding.split_once("]=]").unwrap();
+        let summon = r#"test -f "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/yarikov.omakvn/manifest.json" && test "$(omarchy-shell shell summon yarikov.omakvn '{}' 2>/dev/null)" = ok || gio launch "$HOME/.local/share/applications/kvn.desktop""#;
+        let outdated = summon
+            .replace("test -f ", "[ -f ")
+            .replace("manifest.json\" && test ", "manifest.json\" ] && [ ")
+            .replace(" = ok || gio launch ", " = ok ] || gio launch ");
+
+        for previous in [summon, outdated.as_str()] {
+            let previous = current.replacen(command, previous, 1);
+            assert_ne!(previous, current);
+            fs::write(&bindings, previous).unwrap();
+
+            assert_success(&run_installer(&root, &home, ""));
+            assert_eq!(fs::read_to_string(&bindings).unwrap(), current);
+        }
+    }
+
+    #[test]
+    fn omarchy_v4_keybinding_toggles_the_panel_or_falls_back_to_the_desktop_entry() {
+        let (root, home) = installer_fixture(4);
+        write_omarchy_v4_config(&home);
+        assert_success(&run_installer(&root, &home, "y\n\n"));
+        let bindings = fs::read_to_string(home.join(".config/hypr/bindings.lua")).unwrap();
+        let (_, binding) = bindings.split_once("[=[").unwrap();
+        let (command, _) = binding.split_once("]=]").unwrap();
+        assert!(
+            !command.trim_start().starts_with('['),
+            "Hyprland interprets a leading bracket as a window rule: {command}"
+        );
+        let bin = root.path().join("bin");
+        write_executable(
+            &bin.join("omarchy-shell"),
+            "#!/bin/bash\ncase $2 in\nlistPlugins) printf '%s\\n' \"$PLUGINS\" ;;\ntoggle) printf '%s\\n' \"$*\" > \"$HOME/toggle-args\"; exit \"$TOGGLE_STATUS\" ;;\n*) exit 1 ;;\nesac\n",
+        );
+        write_executable(
+            &bin.join("gio"),
+            "#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$HOME/gio-args\"\n",
+        );
+        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let toggle_args = home.join("toggle-args");
+        let gio_args = home.join("gio-args");
+        for (enabled, status) in [(true, "0"), (false, "0"), (true, "1")] {
+            for path in [&toggle_args, &gio_args] {
+                if path.exists() {
+                    fs::remove_file(path).unwrap();
+                }
+            }
+            let plugins = serde_json::json!([
+                {"id": "omarchy.bluetooth", "enabled": true},
+                {"id": "yarikov.omakvn", "enabled": enabled},
+            ]);
+            let output = ProcessCommand::new("sh")
+                .args(["-c", command])
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join(".config"))
+                .env("PATH", &path)
+                .env("PLUGINS", plugins.to_string())
+                .env("TOGGLE_STATUS", status)
+                .output()
+                .unwrap();
+            assert_success(&output);
+            if enabled {
+                assert_eq!(
+                    fs::read_to_string(&toggle_args).unwrap(),
+                    "shell toggle yarikov.omakvn {}\n"
+                );
+            } else {
+                assert!(!toggle_args.exists());
+            }
+            if enabled && status == "0" {
+                assert!(!gio_args.exists());
+            } else {
+                assert_eq!(
+                    fs::read_to_string(&gio_args).unwrap(),
+                    format!(
+                        "launch\n{}\n",
+                        home.join(crate::omarchy::LAUNCHER_DESKTOP_PATH).display()
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn omarchy_installer_migrates_the_managed_window_rule_in_place() {
+        let (root, home) = installer_fixture(4);
+        write_omarchy_v4_config(&home);
+        let rules = home.join(".config/hypr/hyprland.lua");
+        let dotfile = home.join("dotfiles/hyprland.lua");
+        fs::create_dir(dotfile.parent().unwrap()).unwrap();
+        fs::rename(&rules, &dotfile).unwrap();
+        symlink(&dotfile, &rules).unwrap();
+
+        let old_pattern = r"^org\\.omarchy\\.kvn-tui$";
+        let new_pattern = r"^yarikov\\.kvn$";
+        let personal_rule = format!(r#"o.window("{old_pattern}", {{ opacity = "1.0" }})"#);
+        let managed_rule = format!(r#"o.window("{old_pattern}", {{ tag = "+floating-window" }})"#);
+        let original = format!(
+            "{personal_rule}\n-- kvn-tui window rule: begin\n-- Float, center, and size kvn like other Omarchy TUIs.\n{managed_rule}\n-- kvn-tui window rule: end\n-- personal configuration\n"
+        );
+        fs::write(&dotfile, &original).unwrap();
+
+        let expected = original.replace(
+            &managed_rule,
+            &managed_rule.replace(old_pattern, new_pattern),
+        );
+        for _ in 0..2 {
+            assert_success(&run_installer(&root, &home, "n\n"));
+            assert_eq!(fs::read_link(&rules).unwrap(), dotfile);
+            assert_eq!(fs::read_to_string(&dotfile).unwrap(), expected);
+        }
+        let backups = backup_files(&rules);
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read_to_string(&backups[0]).unwrap(), original);
+    }
+
+    #[test]
+    fn omarchy_installer_rejects_malformed_window_rule_markers() {
+        for markers in [
+            "-- kvn-tui window rule: begin\n",
+            "-- kvn-tui window rule: end\n",
+            "-- kvn-tui window rule: begin\n-- kvn-tui window rule: end\n-- kvn-tui window rule: begin\n-- kvn-tui window rule: end\n",
+        ] {
+            let (root, home) = installer_fixture(4);
+            write_omarchy_v4_config(&home);
+            let rules = home.join(".config/hypr/hyprland.lua");
+            let original = format!("-- personal rules\n{markers}");
+            fs::write(&rules, &original).unwrap();
+
+            let output = run_installer(&root, &home, "n\n");
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("unpaired or repeated kvn window rule markers")
+            );
+            assert_eq!(fs::read_to_string(&rules).unwrap(), original);
+            assert!(backup_files(&rules).is_empty());
+        }
     }
 
     #[test]
@@ -2468,6 +2691,12 @@ esac
         fs::rename(&bindings, &bindings_dotfile).unwrap();
         symlink(&bindings_dotfile, &bindings).unwrap();
         assert_success(&run_installer(&root, &home, "y\n\n"));
+        fs::create_dir_all(home.join(".local/bin")).unwrap();
+        fs::write(
+            home.join(".local/bin/omarchy-launch-kvn-tui"),
+            "#!/bin/bash\n",
+        )
+        .unwrap();
         fs::write(
             home.join(".local/share/applications/kvn-tui.desktop"),
             "[Desktop Entry]\nName=Old kvn-tui\n",
@@ -2528,7 +2757,10 @@ esac
             ".local/share/applications/kvn-tui.desktop",
             ".local/share/icons/hicolor/scalable/apps/kvn-tui.svg",
         ] {
-            assert!(!home.join(path).exists(), "{path} was not removed");
+            assert!(
+                !home.join(path).exists() && !home.join(path).is_symlink(),
+                "{path} was not removed"
+            );
         }
 
         let shell_before = fs::read(&shell_config).unwrap();
@@ -2686,6 +2918,11 @@ esac
         fs::write(&legacy, "legacy").unwrap();
         fs::write(&timestamped, "timestamped").unwrap();
         fs::write(&unrelated, "keep").unwrap();
+        let bin_dir = home.join(".local/bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let launcher_backup =
+            bin_dir.join("omarchy-launch-kvn-tui.bak.before-kvn-tui.20260821143012");
+        fs::write(&launcher_backup, "backup").unwrap();
         let applications = home.join(".local/share/applications");
         fs::create_dir_all(&applications).unwrap();
         let desktops = ["kvn.desktop", "kvn-tui.desktop"].map(|name| {
@@ -2725,6 +2962,7 @@ esac
         assert!(!legacy.exists());
         assert!(!timestamped.exists());
         assert!(unrelated.exists());
+        assert!(!launcher_backup.exists());
         for (entry, backup) in desktops {
             assert!(entry.exists());
             assert!(!backup.exists());
@@ -2763,9 +3001,7 @@ esac
 
         let bindings = fs::read_to_string(home.join(".config/hypr/bindings.lua")).unwrap();
         assert!(bindings.contains(r#"hl.unbind("SUPER + SHIFT + V")"#));
-        assert!(bindings.contains(
-            r#"o.bind("SUPER + SHIFT + V", "kvn VPN client", "omarchy-launch-kvn-tui")"#
-        ));
+        assert!(bindings.contains(r#"o.bind("SUPER + SHIFT + V", "kvn VPN client", [=["#));
         assert!(!bindings.contains("SUPER + CTRL + K"));
     }
 

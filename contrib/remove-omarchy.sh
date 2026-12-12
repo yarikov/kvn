@@ -7,7 +7,7 @@ SHELL_CONFIG="$HOME/.config/omarchy/shell.json"
 HYPR_DIR="$HOME/.config/hypr"
 HYPR_BINDINGS="$HYPR_DIR/bindings.lua"
 HYPR_MAIN="$HYPR_DIR/hyprland.lua"
-LAUNCHER="$HOME/.local/bin/omarchy-launch-kvn-tui"
+LEGACY_LAUNCHER="$HOME/.local/bin/omarchy-launch-kvn-tui"
 DESKTOP_ENTRY="$HOME/.local/share/applications/kvn.desktop"
 LEGACY_DESKTOP_ENTRY="$HOME/.local/share/applications/kvn-tui.desktop"
 APP_ICON="$HOME/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"
@@ -147,14 +147,15 @@ remove_marker_block() {
 
 warn_about_unmanaged_binding() {
   [[ -f $HYPR_BINDINGS && -r $HYPR_BINDINGS ]] || return 0
-  if grep -Fq "omarchy-launch-kvn-tui" "$HYPR_BINDINGS"; then
-    echo "Warning: $HYPR_BINDINGS still references omarchy-launch-kvn-tui; remove it manually." >&2
+  if grep -Eq 'omarchy-shell shell (summon|toggle) yarikov[.]omakvn([[:blank:]]|$)' "$HYPR_BINDINGS" ||
+    grep -Eq '(^|[^[:alnum:]_-])omarchy-launch-kvn-tui([^[:alnum:]_-]|$)' "$HYPR_BINDINGS"; then
+    echo "Warning: $HYPR_BINDINGS still references the kvn launcher; remove the shortcut manually." >&2
   fi
 }
 
 remove_launcher_files() {
   local file
-  for file in "$LAUNCHER" "$DESKTOP_ENTRY" "$LEGACY_DESKTOP_ENTRY" "$APP_ICON"; do
+  for file in "$LEGACY_LAUNCHER" "$DESKTOP_ENTRY" "$LEGACY_DESKTOP_ENTRY" "$APP_ICON"; do
     if [[ -e $file || -L $file ]]; then
       rm -f -- "$file"
       echo "Removed $file"

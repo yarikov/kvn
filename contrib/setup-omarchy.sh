@@ -4,11 +4,12 @@ set -euo pipefail
 BACKUP_SUFFIX=".bak.before-kvn-tui"
 BACKUP_LIMIT=5
 OMAKVN_REPO="https://github.com/yarikov/omakvn.git"
+LEGACY_LAUNCHER_PATTERN='(^|[^[:alnum:]_-])omarchy-launch-kvn-tui([^[:alnum:]_-]|$)'
+PANEL_COMMAND_PATTERN='omarchy-shell shell (summon|toggle) yarikov[.]omakvn([[:blank:]]|$)'
 while (( $# )); do
   echo "Error: unknown setup argument: $1" >&2
   exit 1
 done
-declare -A RUN_BACKUPS=()
 
 backup_file() {
   local file="$1" timestamp backup tmp candidate suffix
@@ -25,7 +26,6 @@ backup_file() {
   tmp=$(mktemp "${backup}.tmp.XXXXXX")
   cp -p -- "$file" "$tmp"
   mv -- "$tmp" "$backup"
-  RUN_BACKUPS["$file"]=$backup
 
   local backups=()
   [[ -f $file$BACKUP_SUFFIX ]] && backups+=("$file$BACKUP_SUFFIX")
@@ -40,14 +40,32 @@ backup_file() {
   done
 }
 
-restore_current_backup() {
-  local file="$1"
-  local backup=${RUN_BACKUPS["$file"]:-}
-  if [[ -n $backup && -f $backup ]]; then
-    local tmp
-    tmp=$(mktemp "${file}.tmp.XXXXXX")
-    cp -p -- "$backup" "$tmp"
-    atomic_replace "$tmp" "$file"
+remove_legacy_launcher_files() {
+  local launcher="$1" bindings="$2" reload_failed="$3"
+  local backup_base="$launcher$BACKUP_SUFFIX" backup
+  local removable=()
+  if (( ! reload_failed )) && [[ -f $launcher || -L $launcher ]] &&
+    [[ -f $bindings && -r $bindings ]]; then
+    local legacy_reference_status=0
+    grep -Eq "$LEGACY_LAUNCHER_PATTERN" "$bindings" || legacy_reference_status=$?
+    if (( legacy_reference_status == 1 )); then
+      removable+=("$launcher")
+    elif (( legacy_reference_status == 0 )); then
+      echo "Warning: keeping $launcher because $bindings still references a legacy launcher." >&2
+    fi
+  fi
+  for backup in "$backup_base" "$backup_base".*; do
+    [[ -f $backup || -L $backup ]] || continue
+    [[ $backup == "$backup_base" || ${backup#"$backup_base".} =~ ^[0-9]{14}$ ]] || continue
+    removable+=("$backup")
+  done
+  (( ${#removable[@]} )) || return 0
+
+  local directory="${launcher%/*}"
+  if [[ ! -w $directory ]]; then
+    echo "Warning: keeping legacy kvn launcher files in $directory because the directory is read-only." >&2
+  elif ! rm -f -- "${removable[@]}"; then
+    echo "Warning: could not remove all legacy kvn launcher files from $directory." >&2
   fi
 }
 
@@ -69,35 +87,6 @@ replace_if_changed() {
   fi
   backup_file "$backup_path"
   atomic_replace "$source" "$target"
-}
-
-append_atomic() {
-  local target="$1" content="$2" tmp
-  tmp=$(mktemp "${target}.tmp.XXXXXX")
-  [[ -f $target ]] && cp -- "$target" "$tmp"
-  printf '%s' "$content" >>"$tmp"
-  replace_if_changed "$tmp" "$target"
-}
-
-install_launcher() {
-  local launcher="$HOME/.local/bin/omarchy-launch-kvn-tui"
-
-  echo "Installing or updating launcher script..."
-  mkdir -p "$(dirname "$launcher")"
-  local tmp
-  tmp=$(mktemp "${launcher}.tmp.XXXXXX")
-  cat >"$tmp" <<'EOF'
-#!/bin/bash
-plugin_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/yarikov.omakvn"
-if [[ -f "$plugin_dir/manifest.json" ]] && command -v omarchy-shell >/dev/null 2>&1; then
-  if [[ $(omarchy-shell shell summon yarikov.omakvn '{}' 2>/dev/null) == "ok" ]]; then
-    exit 0
-  fi
-fi
-exec omarchy-launch-or-focus-tui --app-id=org.omarchy.kvn-tui kvn
-EOF
-  chmod 0755 "$tmp"
-  replace_if_changed "$tmp" "$launcher"
 }
 
 install_desktop_entry() {
@@ -127,15 +116,56 @@ detect_omarchy_major() {
   printf '%s\n' "$major"
 }
 
-append_marker_block() {
-  local file="$1" target="$2" marker="$3" block="$4"
+install_marker_block() {
+  local file="$1" target="$2" marker="$3" operation="$4" payload="$5"
   if [[ ! -f $target || ! -r $target ]]; then
     echo "Warning: cannot read the Hyprland config at $file; skipping the kvn $marker." >&2
     return 0
   fi
   local snapshot="$V4_TRANSACTION_DIR/${#V4_FILES[@]}"
   cp -a --remove-destination -- "$target" "$snapshot"
-  if grep -Fq -- "-- kvn-tui ${marker}: begin" "$snapshot"; then
+  local begin="-- kvn-tui ${marker}: begin" end="-- kvn-tui ${marker}: end"
+  if [[ $operation == append ]] && grep -Fq -- "$begin" "$snapshot"; then
+    echo "${marker^} already configured."
+    return 0
+  fi
+  local rendered="$V4_TRANSACTION_DIR/hypr-config"
+  if [[ $operation != append ]] && grep -Fxq -e "$begin" -e "$end" -- "$snapshot"; then
+    if ! KVN_HYPR_PAYLOAD="$payload" gawk -v begin="$begin" -v end="$end" -v operation="$operation" '
+      $0 == begin {
+        if (found) exit 2
+        found = managed = 1
+        if (operation == "replace") {
+          print ENVIRON["KVN_HYPR_PAYLOAD"]
+          next
+        }
+      }
+      $0 == end {
+        if (!managed) exit 2
+        managed = 0
+        if (operation == "replace") next
+      }
+      operation == "migrate" && managed && /^[[:blank:]]*o[.]bind\(/ &&
+        match($0, /[[:blank:]]*\)[[:blank:]]*$/) {
+        closing = substr($0, RSTART)
+        binding = substr($0, 1, RSTART - 1)
+        if (match(binding, /("omarchy-launch-kvn-tui"|\[=\[.*omarchy-shell shell (summon|toggle) yarikov[.]omakvn .*\]=\])$/))
+          $0 = substr(binding, 1, RSTART - 1) ENVIRON["KVN_HYPR_PAYLOAD"] closing
+      }
+      operation == "migrate" { printf "%s%s", $0, RT; next }
+      !managed { print }
+      END { if (managed) exit 2 }
+    ' "$snapshot" >"$rendered"; then
+      echo "Error: $file has unpaired or repeated kvn $marker markers." >&2
+      return 1
+    fi
+  elif [[ $operation == migrate ]]; then
+    return 0
+  else
+    cat -- "$snapshot" >"$rendered"
+    printf '\n%s\n' "$payload" >>"$rendered"
+  fi
+  if cmp -s -- "$snapshot" "$rendered"; then
     echo "${marker^} already configured."
     return 0
   fi
@@ -155,8 +185,7 @@ append_marker_block() {
     echo "Error: cannot update the Hyprland config at $file." >&2
     return 1
   fi
-  cp -- "$snapshot" "$V4_HYPR_CONFIG_TMP"
-  printf '\n%s\n' "$block" >>"$V4_HYPR_CONFIG_TMP"
+  cp -- "$rendered" "$V4_HYPR_CONFIG_TMP"
   if [[ $(readlink -e -- "$file") != "$target" ]] || ! cmp -s -- "$snapshot" "$target"; then
     echo "Error: $file changed during setup; rerun kvn setup --omarchy." >&2
     return 1
@@ -164,6 +193,70 @@ append_marker_block() {
   V4_FILES+=("$target")
   replace_if_changed "$V4_HYPR_CONFIG_TMP" "$target" "$file"
   V4_HYPR_CONFIG_TMP=""
+}
+
+install_hyprland_keybinding() {
+  local file="$1" target="$2"
+  if [[ ! -f $target || ! -r $target ]]; then
+    echo "Warning: cannot read the Hyprland config at $file; skipping the kvn keybinding." >&2
+    return 0
+  fi
+
+  local binding_command
+  read -r binding_command <<'EOF'
+[=[omarchy-shell shell listPlugins 2>/dev/null | jq -e 'any(.[]; .id == "yarikov.omakvn" and .enabled == true)' >/dev/null 2>&1 && omarchy-shell shell toggle yarikov.omakvn '{}' >/dev/null 2>&1 || gio launch "$HOME/.local/share/applications/kvn.desktop"]=]
+EOF
+  if grep -Fxq -- "-- kvn-tui keybinding: begin" "$target"; then
+    install_marker_block "$file" "$target" "keybinding" migrate "$binding_command"
+    return
+  fi
+  if grep -Eq -e "$PANEL_COMMAND_PATTERN" -e "$LEGACY_LAUNCHER_PATTERN" -- "$target"; then
+    echo "Keybinding already configured."
+    return 0
+  fi
+
+  local binding_answer
+  echo
+  read -r -p "Add Hyprland keybinding to launch kvn? [y/N] " binding_answer
+  if [[ ! $binding_answer =~ ^[Yy]$ ]]; then
+    echo "Skipping keybinding."
+    return 0
+  fi
+
+  echo
+  echo "Press Enter to accept the default, or type a custom Hyprland keybinding."
+  echo "Examples: SUPER CTRL, K    SUPER SHIFT, V    SUPER ALT, K"
+  local binding_input modifiers key binding_lua block
+  while true; do
+    read -r -p "Keybinding (default: SUPER CTRL, K): " binding_input
+    binding_input=${binding_input:-SUPER CTRL, K}
+    if [[ $binding_input != *,* ]]; then
+      echo "Invalid keybinding. Use the format MODIFIERS, KEY (for example: SUPER SHIFT, V)." >&2
+      continue
+    fi
+    modifiers=${binding_input%%,*}
+    key=${binding_input#*,}
+    modifiers=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ + /g' <<<"$modifiers")
+    key=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$key")
+    if [[ $modifiers =~ ^(SUPER|CTRL|SHIFT|ALT)([[:space:]]\+[[:space:]](SUPER|CTRL|SHIFT|ALT))*$ &&
+      $key =~ ^[A-Za-z0-9_:.-]+$ ]]; then
+      break
+    fi
+    echo "Invalid keybinding. Allowed modifiers: SUPER, CTRL, SHIFT, ALT." >&2
+  done
+
+  binding_lua="$modifiers + $key"
+  if [[ $binding_lua == "SUPER + CTRL + K" ]]; then
+    echo "Note: SUPER+CTRL+K is currently bound to Herdr keybindings."
+  fi
+  echo "The selected shortcut will be explicitly replaced with hl.unbind()."
+  printf -v block '%s\n%s\n%s\n%s\n%s' \
+    '-- kvn-tui keybinding: begin' \
+    '-- Unbind the selected shortcut before assigning kvn.' \
+    "hl.unbind(\"$binding_lua\")" \
+    "o.bind(\"$binding_lua\", \"kvn VPN client\", $binding_command)" \
+    '-- kvn-tui keybinding: end'
+  install_marker_block "$file" "$target" "keybinding" append "$block"
 }
 
 plugin_dir_created=0
@@ -237,6 +330,7 @@ install_omarchy_v4() {
   local hypr_dir="$HOME/.config/hypr"
   local hypr_bindings="$hypr_dir/bindings.lua"
   local hypr_main="$hypr_dir/hyprland.lua"
+  local legacy_launcher="$HOME/.local/bin/omarchy-launch-kvn-tui"
   local desktop_entry="$HOME/.local/share/applications/kvn.desktop"
   local legacy_desktop_entry="$HOME/.local/share/applications/kvn-tui.desktop"
   local legacy_icon="$HOME/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"
@@ -270,8 +364,7 @@ install_omarchy_v4() {
     V4_FILES+=("$shell_config_target")
   fi
 
-  V4_FILES+=("$desktop_entry" "$legacy_desktop_entry"
-    "$HOME/.local/bin/omarchy-launch-kvn-tui" "$legacy_icon")
+  V4_FILES+=("$desktop_entry" "$legacy_desktop_entry" "$legacy_icon")
   V4_TRANSACTION_ACTIVE=0
   V4_TRANSACTION_DIR=$(mktemp -d)
   V4_SHELL_CONFIG_TMP=""
@@ -379,7 +472,6 @@ install_omarchy_v4() {
     fi
   fi
 
-  install_launcher
   rm -f -- "$legacy_icon"
   install_desktop_entry "$desktop_entry"
   if [[ -f $legacy_desktop_entry || -L $legacy_desktop_entry ]]; then
@@ -389,60 +481,15 @@ install_omarchy_v4() {
 
   if (( V4_HYPR_DIR_UNRESOLVED )); then
     echo "Warning: cannot resolve the Hyprland config directory at $hypr_dir; skipping Hyprland changes." >&2
-  elif [[ ! -f $hypr_bindings_target || ! -r $hypr_bindings_target ]]; then
-    echo "Warning: cannot read the Hyprland config at $hypr_bindings; skipping the kvn keybinding." >&2
-  elif grep -Fq -e "-- kvn-tui keybinding: begin" -e "omarchy-launch-kvn-tui" "$hypr_bindings_target"; then
-    echo "Keybinding already configured."
   else
-    echo
-    read -r -p "Add Hyprland keybinding to launch kvn? [y/N] " binding_answer
-    if [[ $binding_answer =~ ^[Yy]$ ]]; then
-      echo
-      echo "Press Enter to accept the default, or type a custom Hyprland keybinding."
-      echo "Examples: SUPER CTRL, K    SUPER SHIFT, V    SUPER ALT, K"
-      local binding_input modifiers key binding_lua block
-      while true; do
-        read -r -p "Keybinding (default: SUPER CTRL, K): " binding_input
-        binding_input=${binding_input:-SUPER CTRL, K}
-        if [[ $binding_input != *,* ]]; then
-          echo "Invalid keybinding. Use the format MODIFIERS, KEY (for example: SUPER SHIFT, V)." >&2
-          continue
-        fi
-        modifiers=${binding_input%%,*}
-        key=${binding_input#*,}
-        modifiers=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ + /g' <<<"$modifiers")
-        key=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$key")
-        if [[ $modifiers =~ ^(SUPER|CTRL|SHIFT|ALT)([[:space:]]\+[[:space:]](SUPER|CTRL|SHIFT|ALT))*$ &&
-          $key =~ ^[A-Za-z0-9_:.-]+$ ]]; then
-          break
-        fi
-        echo "Invalid keybinding. Allowed modifiers: SUPER, CTRL, SHIFT, ALT." >&2
-      done
-
-      binding_lua="$modifiers + $key"
-      if [[ $binding_lua == "SUPER + CTRL + K" ]]; then
-        echo "Note: SUPER+CTRL+K is currently bound to Herdr keybindings."
-      fi
-      echo "The selected shortcut will be explicitly replaced with hl.unbind()."
-      printf -v block '%s\n%s\n%s\n%s\n%s' \
-        '-- kvn-tui keybinding: begin' \
-        '-- Unbind the selected shortcut before assigning kvn.' \
-        "hl.unbind(\"$binding_lua\")" \
-        "o.bind(\"$binding_lua\", \"kvn VPN client\", \"omarchy-launch-kvn-tui\")" \
-        '-- kvn-tui keybinding: end'
-      append_marker_block "$hypr_bindings" "$hypr_bindings_target" "keybinding" "$block"
-    else
-      echo "Skipping keybinding."
-    fi
-  fi
-
-  if (( ! V4_HYPR_DIR_UNRESOLVED )); then
-    append_marker_block "$hypr_main" "$hypr_main_target" "window rule" '-- kvn-tui window rule: begin
+    install_hyprland_keybinding "$hypr_bindings" "$hypr_bindings_target"
+    install_marker_block "$hypr_main" "$hypr_main_target" "window rule" replace '-- kvn-tui window rule: begin
 -- Float, center, and size kvn like other Omarchy TUIs.
-o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
+o.window("^yarikov\\.kvn$", { tag = "+floating-window" })
 -- kvn-tui window rule: end'
   fi
 
+  local reload_failed=0
   if (( ! V4_HYPR_DIR_UNRESOLVED )) && command -v hyprctl >/dev/null 2>&1; then
     local before_errors after_errors
     before_errors=$(hyprctl configerrors 2>/dev/null || true)
@@ -460,6 +507,7 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
         echo "Hyprland configuration reloaded without errors."
       fi
     else
+      reload_failed=1
       echo "Warning: no live Hyprland session; Lua changes will apply at the next login."
     fi
   fi
@@ -470,6 +518,7 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
   V4_TRANSACTION_ACTIVE=0
   rm -rf -- "$V4_TRANSACTION_DIR"
   trap - EXIT
+  remove_legacy_launcher_files "$legacy_launcher" "${hypr_bindings_target:-}" "$reload_failed"
 }
 
 echo "Installing kvn Omarchy integration..."

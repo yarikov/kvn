@@ -3,10 +3,11 @@ Type=Application
 Name=kvn
 GenericName=VPN Client
 Comment=Terminal VPN client powered by sing-box
-Exec=omarchy-launch-or-focus-tui --app-id=org.omarchy.kvn-tui kvn
+Exec=omarchy-launch-or-focus "^yarikov[.]kvn\\$" "omarchy-launch-tui --app-id=yarikov.kvn kvn"
 TryExec=kvn
 Terminal=false
 Icon=kvn
+StartupWMClass=yarikov.kvn
 Categories=Network;Utility;
 Keywords=kvn;kvn-tui;VPN;TUI;Terminal;sing-box;
 StartupNotify=false
