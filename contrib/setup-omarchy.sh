@@ -128,16 +128,42 @@ detect_omarchy_major() {
 }
 
 append_marker_block() {
-  local file="$1" marker="$2" block="$3"
-  if grep -Fq -- "-- kvn-tui ${marker}: begin" "$file"; then
-    echo "${marker^} already configured."
-    return
+  local file="$1" target="$2" marker="$3" block="$4"
+  if [[ ! -f $target || ! -r $target ]]; then
+    echo "Warning: cannot read the Hyprland config at $file; skipping the kvn $marker." >&2
+    return 0
   fi
-  local tmp
-  tmp=$(mktemp "${file}.tmp.XXXXXX")
-  cp -- "$file" "$tmp"
-  printf '\n%s\n' "$block" >>"$tmp"
-  replace_if_changed "$tmp" "$file"
+  local snapshot="$V4_TRANSACTION_DIR/${#V4_FILES[@]}"
+  cp -a --remove-destination -- "$target" "$snapshot"
+  if grep -Fq -- "-- kvn-tui ${marker}: begin" "$snapshot"; then
+    echo "${marker^} already configured."
+    return 0
+  fi
+  if [[ ! -w $(dirname -- "$target") ]]; then
+    echo "Warning: cannot update the kvn $marker in $file because its target directory is read-only." >&2
+    return 0
+  fi
+  if [[ ! -w $target ]]; then
+    echo "Warning: cannot update the kvn $marker in $file because its target file is read-only." >&2
+    return 0
+  fi
+  if [[ ! -w $(dirname -- "$file") ]]; then
+    echo "Warning: cannot update the kvn $marker in $file because its backup directory is read-only." >&2
+    return 0
+  fi
+  if ! V4_HYPR_CONFIG_TMP=$(mktemp "${target}.tmp.XXXXXX"); then
+    echo "Error: cannot update the Hyprland config at $file." >&2
+    return 1
+  fi
+  cp -- "$snapshot" "$V4_HYPR_CONFIG_TMP"
+  printf '\n%s\n' "$block" >>"$V4_HYPR_CONFIG_TMP"
+  if [[ $(readlink -e -- "$file") != "$target" ]] || ! cmp -s -- "$snapshot" "$target"; then
+    echo "Error: $file changed during setup; rerun kvn setup --omarchy." >&2
+    return 1
+  fi
+  V4_FILES+=("$target")
+  replace_if_changed "$V4_HYPR_CONFIG_TMP" "$target" "$file"
+  V4_HYPR_CONFIG_TMP=""
 }
 
 plugin_dir_created=0
@@ -208,17 +234,30 @@ install_omarchy_v4() {
   }
 
   local shell_config="$HOME/.config/omarchy/shell.json"
-  local hypr_bindings="$HOME/.config/hypr/bindings.lua"
-  local hypr_main="$HOME/.config/hypr/hyprland.lua"
+  local hypr_dir="$HOME/.config/hypr"
+  local hypr_bindings="$hypr_dir/bindings.lua"
+  local hypr_main="$hypr_dir/hyprland.lua"
   local desktop_entry="$HOME/.local/share/applications/kvn.desktop"
   local legacy_desktop_entry="$HOME/.local/share/applications/kvn-tui.desktop"
   local legacy_icon="$HOME/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"
-  for file in "$shell_config" "$hypr_bindings" "$hypr_main"; do
-    [[ -f $file ]] || {
-      echo "Error: required Omarchy 4 config not found: $file" >&2
-      return 1
-    }
-  done
+  if [[ ! -f $shell_config ]]; then
+    echo "Error: required Omarchy 4 config not found: $shell_config" >&2
+    return 1
+  fi
+  local hypr_bindings_target hypr_main_target
+  V4_HYPR_DIR_UNRESOLVED=0
+  if [[ -L $hypr_dir ]] && ! readlink -e -- "$hypr_dir" >/dev/null; then
+    V4_HYPR_DIR_UNRESOLVED=1
+  else
+    for file in "$hypr_bindings" "$hypr_main"; do
+      [[ -f $file || -L $file || ( -d $hypr_dir && ! -x $hypr_dir ) ]] || {
+        echo "Error: required Omarchy 4 config not found: $file" >&2
+        return 1
+      }
+    done
+    hypr_bindings_target=$(readlink -e -- "$hypr_bindings" || true)
+    hypr_main_target=$(readlink -e -- "$hypr_main" || true)
+  fi
 
   local shell_config_target="$shell_config"
   V4_FILES=("$shell_config")
@@ -231,22 +270,16 @@ install_omarchy_v4() {
     V4_FILES+=("$shell_config_target")
   fi
 
-  V4_FILES+=("$hypr_bindings" "$hypr_main" "$desktop_entry" "$legacy_desktop_entry"
+  V4_FILES+=("$desktop_entry" "$legacy_desktop_entry"
     "$HOME/.local/bin/omarchy-launch-kvn-tui" "$legacy_icon")
-  V4_TRANSACTION_ACTIVE=1
+  V4_TRANSACTION_ACTIVE=0
   V4_TRANSACTION_DIR=$(mktemp -d)
   V4_SHELL_CONFIG_TMP=""
-  local index
-  for index in "${!V4_FILES[@]}"; do
-    file=${V4_FILES[index]}
-    if [[ -f $file || -L $file ]]; then
-      cp -a -- "$file" "$V4_TRANSACTION_DIR/$index"
-    fi
-  done
+  V4_HYPR_CONFIG_TMP=""
 
   rollback_v4() {
     local index snapshot target tmp
-    for index in "${!V4_FILES[@]}"; do
+    for (( index=${#V4_FILES[@]} - 1; index >= 0; index-- )); do
       target=${V4_FILES[index]}
       snapshot="$V4_TRANSACTION_DIR/$index"
       if [[ -f $snapshot || -L $snapshot ]]; then
@@ -260,7 +293,9 @@ install_omarchy_v4() {
     if (( plugin_dir_created )); then
       rm -rf -- "$HOME/.config/omarchy/plugins/yarikov.omakvn"
     fi
-    hyprctl reload >/dev/null 2>&1 || true
+    if (( ! V4_HYPR_DIR_UNRESOLVED )); then
+      hyprctl reload >/dev/null 2>&1 || true
+    fi
   }
 
   cleanup_v4() {
@@ -268,6 +303,9 @@ install_omarchy_v4() {
     trap - EXIT
     if [[ -n $V4_SHELL_CONFIG_TMP ]]; then
       rm -f -- "$V4_SHELL_CONFIG_TMP" || true
+    fi
+    if [[ -n $V4_HYPR_CONFIG_TMP ]]; then
+      rm -f -- "$V4_HYPR_CONFIG_TMP" || true
     fi
     if (( V4_TRANSACTION_ACTIVE && status != 0 )); then
       echo "Rolling back Omarchy 4 integration changes..." >&2
@@ -277,6 +315,15 @@ install_omarchy_v4() {
     exit "$status"
   }
   trap cleanup_v4 EXIT
+
+  local index
+  for index in "${!V4_FILES[@]}"; do
+    file=${V4_FILES[index]}
+    if [[ -f $file || -L $file ]]; then
+      cp -a -- "$file" "$V4_TRANSACTION_DIR/$index"
+    fi
+  done
+  V4_TRANSACTION_ACTIVE=1
 
   echo "Adding kvn module to Omarchy Shell..."
   local module
@@ -340,8 +387,11 @@ install_omarchy_v4() {
     rm -f -- "$legacy_desktop_entry"
   fi
 
-  if grep -Fq -- "-- kvn-tui keybinding: begin" "$hypr_bindings" ||
-    grep -Fq "omarchy-launch-kvn-tui" "$hypr_bindings"; then
+  if (( V4_HYPR_DIR_UNRESOLVED )); then
+    echo "Warning: cannot resolve the Hyprland config directory at $hypr_dir; skipping Hyprland changes." >&2
+  elif [[ ! -f $hypr_bindings_target || ! -r $hypr_bindings_target ]]; then
+    echo "Warning: cannot read the Hyprland config at $hypr_bindings; skipping the kvn keybinding." >&2
+  elif grep -Fq -e "-- kvn-tui keybinding: begin" -e "omarchy-launch-kvn-tui" "$hypr_bindings_target"; then
     echo "Keybinding already configured."
   else
     echo
@@ -380,18 +430,20 @@ install_omarchy_v4() {
         "hl.unbind(\"$binding_lua\")" \
         "o.bind(\"$binding_lua\", \"kvn VPN client\", \"omarchy-launch-kvn-tui\")" \
         '-- kvn-tui keybinding: end'
-      append_marker_block "$hypr_bindings" "keybinding" "$block"
+      append_marker_block "$hypr_bindings" "$hypr_bindings_target" "keybinding" "$block"
     else
       echo "Skipping keybinding."
     fi
   fi
 
-  append_marker_block "$hypr_main" "window rule" '-- kvn-tui window rule: begin
+  if (( ! V4_HYPR_DIR_UNRESOLVED )); then
+    append_marker_block "$hypr_main" "$hypr_main_target" "window rule" '-- kvn-tui window rule: begin
 -- Float, center, and size kvn like other Omarchy TUIs.
 o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
 -- kvn-tui window rule: end'
+  fi
 
-  if command -v hyprctl >/dev/null 2>&1; then
+  if (( ! V4_HYPR_DIR_UNRESOLVED )) && command -v hyprctl >/dev/null 2>&1; then
     local before_errors after_errors
     before_errors=$(hyprctl configerrors 2>/dev/null || true)
     if hyprctl reload >/dev/null 2>&1; then

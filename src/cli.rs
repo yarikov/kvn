@@ -2011,6 +2011,112 @@ esac
     }
 
     #[test]
+    fn omarchy_installer_preserves_linked_hyprland_configs() {
+        for (filename, marker, input) in [
+            ("hyprland.lua", "window rule", "n\n"),
+            ("bindings.lua", "keybinding", "y\n\n"),
+        ] {
+            let (root, home) = installer_fixture(4);
+            write_omarchy_v4_config(&home);
+            let config = home.join(".config/hypr").join(filename);
+            let dotfiles = home.join("dotfiles");
+            let dotfile = dotfiles.join(filename);
+            let link_target = Path::new("../../dotfiles").join(filename);
+            let original = fs::read_to_string(&config).unwrap();
+            fs::create_dir(&dotfiles).unwrap();
+            fs::rename(&config, &dotfile).unwrap();
+            symlink(&link_target, &config).unwrap();
+
+            for (file_mode, directory_mode, warning) in [
+                (0o444, 0o555, "target directory is read-only"),
+                (0o000, 0o755, "cannot read the Hyprland config"),
+                (0o644, 0o600, "cannot read the Hyprland config"),
+                (0o444, 0o755, "target file is read-only"),
+                (0o644, 0o555, "target directory is read-only"),
+            ] {
+                fs::set_permissions(&dotfile, fs::Permissions::from_mode(file_mode)).unwrap();
+                fs::set_permissions(&dotfiles, fs::Permissions::from_mode(directory_mode)).unwrap();
+                let output = run_installer(&root, &home, input);
+                fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+                fs::set_permissions(&dotfile, fs::Permissions::from_mode(0o644)).unwrap();
+                assert_success(&output);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    stderr.lines().any(|line| {
+                        line.starts_with("Warning:")
+                            && line.contains(warning)
+                            && line.contains(&config.display().to_string())
+                    }),
+                    "{stderr}"
+                );
+                assert!(home.join(crate::omarchy::LAUNCHER_DESKTOP_PATH).is_file());
+                assert_eq!(fs::read_to_string(&dotfile).unwrap(), original);
+            }
+
+            assert_success(&run_installer(&root, &home, input));
+            assert_eq!(fs::read_link(&config).unwrap(), link_target);
+            let updated = fs::read_to_string(&dotfile).unwrap();
+            assert!(updated.starts_with(&original));
+            assert!(updated.contains(&format!("-- kvn-tui {marker}: begin\n")));
+            let backups = backup_files(&config);
+            assert_eq!(backups.len(), 1);
+            assert_eq!(fs::read_to_string(&backups[0]).unwrap(), original);
+
+            fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o555)).unwrap();
+            let repeated = run_installer(&root, &home, input);
+            fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+            assert_success(&repeated);
+            assert!(!String::from_utf8_lossy(&repeated.stderr).contains("read-only"));
+            assert_eq!(fs::read_to_string(&dotfile).unwrap(), updated);
+        }
+    }
+
+    #[test]
+    fn omarchy_skips_configs_inside_an_unresolvable_linked_directory() {
+        let (root, home) = installer_fixture(4);
+        write_omarchy_v4_config(&home);
+        let hypr = home.join(".config/hypr");
+        let dotfiles = home.join("dotfiles");
+        let target = dotfiles.join("hypr");
+        let launcher = home.join(crate::omarchy::LAUNCHER_DESKTOP_PATH);
+        fs::create_dir(&dotfiles).unwrap();
+        fs::rename(&hypr, &target).unwrap();
+        symlink(&target, &hypr).unwrap();
+        assert_success(&run_installer(&root, &home, "y\n\n"));
+        let configs = [target.join("bindings.lua"), target.join("hyprland.lua")];
+        let installed = configs.each_ref().map(|file| fs::read(file).unwrap());
+        write_executable(
+            &root.path().join("bin/hyprctl"),
+            "#!/bin/bash\ntouch \"$HOME/hyprctl-called\"\n",
+        );
+
+        fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o600)).unwrap();
+        let cleanup = run_omarchy_removal(&root, &home);
+        let launcher_removed = !launcher.exists();
+        let setup = run_installer(&root, &home, "");
+        fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let warning = format!(
+            "cannot resolve the Hyprland config directory at {}",
+            hypr.display()
+        );
+        for output in [&cleanup, &setup] {
+            assert_success(output);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(stderr.matches("Warning:").count(), 1, "{stderr}");
+            assert!(stderr.contains(&warning), "{stderr}");
+        }
+        assert!(launcher_removed);
+        assert!(launcher.is_file());
+        assert!(!home.join("hyprctl-called").exists());
+        assert_eq!(fs::read_link(hypr).unwrap(), target);
+        assert_eq!(
+            configs.each_ref().map(|file| fs::read(file).unwrap()),
+            installed
+        );
+    }
+
+    #[test]
     fn omarchy_v4_installer_upgrades_desktop_entry_idempotently() {
         let (root, home) = installer_fixture(4);
         write_omarchy_v4_config(&home);
@@ -2238,6 +2344,16 @@ esac
         fs::remove_file(&shell_config).unwrap();
         fs::write(&shell_dotfile, original_shell).unwrap();
         symlink(link_target, &shell_config).unwrap();
+        let hypr_main = home.join(".config/hypr/hyprland.lua");
+        let hypr_dotfile = home.join("dotfiles/hyprland.lua");
+        let original_rules = fs::read(&hypr_main).unwrap();
+        fs::rename(&hypr_main, &hypr_dotfile).unwrap();
+        symlink(&hypr_dotfile, &hypr_main).unwrap();
+        let bindings = home.join(".config/hypr/bindings.lua");
+        let bindings_dotfile = home.join("dotfiles/bindings.lua");
+        let original_bindings = fs::read(&bindings).unwrap();
+        fs::rename(&bindings, &bindings_dotfile).unwrap();
+        symlink(&bindings_dotfile, &bindings).unwrap();
         write_executable(
             &root.path().join("bin/hyprctl"),
             "#!/bin/bash\ncase ${1:-} in\nconfigerrors) marker=$HOME/.hypr-errors-seen; if [[ -e $marker ]]; then echo 'new error'; else touch $marker; fi;;\nreload) exit 0;;\nesac\n",
@@ -2254,7 +2370,7 @@ esac
         fs::write(&legacy_desktop_entry, legacy_original).unwrap();
         fs::write(&app_icon, original_icon).unwrap();
 
-        let output = run_installer(&root, &home, "n\n");
+        let output = run_installer(&root, &home, "y\n\n");
 
         assert!(!output.status.success());
         assert!(
@@ -2262,6 +2378,10 @@ esac
         );
         assert_eq!(fs::read_link(shell_config).unwrap(), link_target);
         assert_eq!(fs::read_to_string(shell_dotfile).unwrap(), original_shell);
+        assert_eq!(fs::read_link(hypr_main).unwrap(), hypr_dotfile);
+        assert_eq!(fs::read(hypr_dotfile).unwrap(), original_rules);
+        assert_eq!(fs::read_link(bindings).unwrap(), bindings_dotfile);
+        assert_eq!(fs::read(bindings_dotfile).unwrap(), original_bindings);
         assert_eq!(fs::read_to_string(desktop_entry).unwrap(), original);
         assert_eq!(
             fs::read_to_string(legacy_desktop_entry).unwrap(),
@@ -2337,6 +2457,16 @@ esac
         write_omarchy_v4_config(&home);
         let shell_config = home.join(".config/omarchy/shell.json");
         let hypr = home.join(".config/hypr");
+        let hypr_main = hypr.join("hyprland.lua");
+        let bindings = hypr.join("bindings.lua");
+        let dotfiles = home.join("dotfiles");
+        let hypr_dotfile = dotfiles.join("hyprland.lua");
+        let bindings_dotfile = dotfiles.join("bindings.lua");
+        fs::create_dir(&dotfiles).unwrap();
+        fs::rename(&hypr_main, &hypr_dotfile).unwrap();
+        symlink(&hypr_dotfile, &hypr_main).unwrap();
+        fs::rename(&bindings, &bindings_dotfile).unwrap();
+        symlink(&bindings_dotfile, &bindings).unwrap();
         assert_success(&run_installer(&root, &home, "y\n\n"));
         fs::write(
             home.join(".local/share/applications/kvn-tui.desktop"),
@@ -2344,7 +2474,42 @@ esac
         )
         .unwrap();
 
-        assert_success(&run_omarchy_removal(&root, &home));
+        let installed_rules = fs::read(&hypr_dotfile).unwrap();
+        let installed_bindings = fs::read(&bindings_dotfile).unwrap();
+        for (file_mode, directory_mode, warning) in [
+            (0o000, 0o755, "cannot read the Hyprland config"),
+            (0o644, 0o600, "cannot read the Hyprland config"),
+            (0o444, 0o755, "target file is read-only"),
+            (0o644, 0o555, "target directory is read-only"),
+        ] {
+            for dotfile in [&hypr_dotfile, &bindings_dotfile] {
+                fs::set_permissions(dotfile, fs::Permissions::from_mode(file_mode)).unwrap();
+            }
+            fs::set_permissions(&dotfiles, fs::Permissions::from_mode(directory_mode)).unwrap();
+            let output = run_omarchy_removal(&root, &home);
+            fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+            for dotfile in [&hypr_dotfile, &bindings_dotfile] {
+                fs::set_permissions(dotfile, fs::Permissions::from_mode(0o644)).unwrap();
+            }
+            assert_success(&output);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            for config in [&hypr_main, &bindings] {
+                assert!(
+                    stderr.lines().any(|line| {
+                        line.starts_with("Warning:")
+                            && line.contains(warning)
+                            && line.contains(&config.display().to_string())
+                    }),
+                    "{stderr}"
+                );
+            }
+            assert!(
+                !String::from_utf8_lossy(&output.stdout)
+                    .contains("No kvn Omarchy integration found.")
+            );
+            assert_eq!(fs::read(&hypr_dotfile).unwrap(), installed_rules);
+            assert_eq!(fs::read(&bindings_dotfile).unwrap(), installed_bindings);
+        }
 
         let shell: serde_json::Value =
             serde_json::from_slice(&fs::read(&shell_config).unwrap()).unwrap();
@@ -2355,14 +2520,6 @@ esac
                 {"id": "omarchy.bluetooth"},
                 {"id": "omarchy.network"}
             ])
-        );
-        assert_eq!(
-            fs::read_to_string(hypr.join("bindings.lua")).unwrap(),
-            "-- personal bindings\n"
-        );
-        assert_eq!(
-            fs::read_to_string(hypr.join("hyprland.lua")).unwrap(),
-            "-- personal rules\n"
         );
         for path in [
             ".config/omarchy/plugins/yarikov.omakvn",
@@ -2377,6 +2534,16 @@ esac
         let shell_before = fs::read(&shell_config).unwrap();
         assert_success(&run_omarchy_removal(&root, &home));
         assert_eq!(fs::read(&shell_config).unwrap(), shell_before);
+        assert_eq!(fs::read_link(hypr_main).unwrap(), hypr_dotfile);
+        assert_eq!(fs::read_link(bindings).unwrap(), bindings_dotfile);
+        assert_eq!(
+            fs::read_to_string(hypr_dotfile).unwrap(),
+            "-- personal rules\n"
+        );
+        assert_eq!(
+            fs::read_to_string(bindings_dotfile).unwrap(),
+            "-- personal bindings\n"
+        );
     }
 
     #[test]
