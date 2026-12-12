@@ -4,13 +4,16 @@ set -euo pipefail
 PLUGIN_ID="yarikov.omakvn"
 PLUGIN_DIR="$HOME/.config/omarchy/plugins/$PLUGIN_ID"
 SHELL_CONFIG="$HOME/.config/omarchy/shell.json"
-HYPR_BINDINGS="$HOME/.config/hypr/bindings.lua"
-HYPR_MAIN="$HOME/.config/hypr/hyprland.lua"
+HYPR_DIR="$HOME/.config/hypr"
+HYPR_BINDINGS="$HYPR_DIR/bindings.lua"
+HYPR_MAIN="$HYPR_DIR/hyprland.lua"
 LAUNCHER="$HOME/.local/bin/omarchy-launch-kvn-tui"
 DESKTOP_ENTRY="$HOME/.local/share/applications/kvn.desktop"
 LEGACY_DESKTOP_ENTRY="$HOME/.local/share/applications/kvn-tui.desktop"
 APP_ICON="$HOME/.local/share/icons/hicolor/scalable/apps/kvn-tui.svg"
 changed=0
+marker_skipped=0
+hypr_dir_unresolved=0
 
 replace_if_changed() {
   local source="$1" target="$2"
@@ -99,12 +102,27 @@ remove_bar_entry() {
 }
 
 remove_marker_block() {
-  local file="$1" marker="$2"
+  local file="$1" marker="$2" target tmp
   local begin="-- kvn-tui ${marker}: begin" end="-- kvn-tui ${marker}: end"
-  [[ -f $file ]] || return 0
-  grep -Fxq -- "$begin" "$file" || return 0
-  local tmp
-  tmp=$(mktemp "${file}.tmp.XXXXXX")
+  local parent="${file%/*}"
+  [[ -f $file || -L $file || ( -d $parent && ! -x $parent ) ]] || return 0
+  if ! target=$(readlink -e -- "$file") || [[ ! -f $target || ! -r $target ]]; then
+    echo "Warning: cannot read the Hyprland config at $file; skipping the kvn $marker." >&2
+    marker_skipped=1
+    return 0
+  fi
+  grep -Fxq -- "$begin" "$target" || return 0
+  if [[ ! -w $(dirname -- "$target") ]]; then
+    echo "Warning: cannot remove the kvn $marker from $file because its target directory is read-only." >&2
+    marker_skipped=1
+    return 0
+  fi
+  if [[ ! -w $target ]]; then
+    echo "Warning: cannot remove the kvn $marker from $file because its target file is read-only." >&2
+    marker_skipped=1
+    return 0
+  fi
+  tmp=$(mktemp "${target}.tmp.XXXXXX")
   if ! awk -v begin="$begin" -v end="$end" '
     $0 == begin { if (skipping) { malformed = 1; exit } skipping = 1; held = 0; next }
     $0 == end { if (!skipping) { malformed = 1; exit } skipping = 0; next }
@@ -116,19 +134,19 @@ remove_marker_block() {
       if (malformed || skipping) exit 2
       if (held) print ""
     }
-  ' "$file" >"$tmp"; then
+  ' "$target" >"$tmp"; then
     rm -- "$tmp"
     echo "Warning: $file has unpaired kvn ${marker} markers; left unchanged, remove the kvn ${marker} manually." >&2
     return 0
   fi
-  if replace_if_changed "$tmp" "$file"; then
+  if replace_if_changed "$tmp" "$target"; then
     echo "Removed the kvn ${marker} from $file"
     changed=1
   fi
 }
 
 warn_about_unmanaged_binding() {
-  [[ -f $HYPR_BINDINGS ]] || return 0
+  [[ -f $HYPR_BINDINGS && -r $HYPR_BINDINGS ]] || return 0
   if grep -Fq "omarchy-launch-kvn-tui" "$HYPR_BINDINGS"; then
     echo "Warning: $HYPR_BINDINGS still references omarchy-launch-kvn-tui; remove it manually." >&2
   fi
@@ -147,19 +165,27 @@ remove_launcher_files() {
 
 remove_plugin
 remove_bar_entry
-remove_marker_block "$HYPR_BINDINGS" "keybinding"
-remove_marker_block "$HYPR_MAIN" "window rule"
-warn_about_unmanaged_binding
+if [[ -L $HYPR_DIR ]] && ! readlink -e -- "$HYPR_DIR" >/dev/null; then
+  echo "Warning: cannot resolve the Hyprland config directory at $HYPR_DIR; skipping Hyprland changes." >&2
+  hypr_dir_unresolved=1
+  marker_skipped=1
+else
+  remove_marker_block "$HYPR_BINDINGS" "keybinding"
+  remove_marker_block "$HYPR_MAIN" "window rule"
+  warn_about_unmanaged_binding
+fi
 remove_launcher_files
 
 if (( ! changed )); then
-  echo "No kvn Omarchy integration found."
+  if (( ! marker_skipped )); then
+    echo "No kvn Omarchy integration found."
+  fi
   exit 0
 fi
 if command -v omarchy-icons-current >/dev/null 2>&1; then
   omarchy-theme-set-icons || echo "Warning: icons will refresh on the next theme switch." >&2
 fi
-if command -v hyprctl >/dev/null 2>&1; then
+if (( ! hypr_dir_unresolved )) && command -v hyprctl >/dev/null 2>&1; then
   timeout 15 hyprctl reload >/dev/null 2>&1 || true
 fi
 if command -v omarchy-shell >/dev/null 2>&1; then

@@ -17,7 +17,10 @@ FILES=(
 )
 
 removed=0
+kept=0
+declare -A read_only_directories=()
 for file in "${FILES[@]}"; do
+  directory="${file%/*}"
   for backup in "${file}${BACKUP_SUFFIX}" "${file}${BACKUP_SUFFIX}."*; do
     if [[ ! -f $backup ]]; then
       continue
@@ -26,14 +29,25 @@ for file in "${FILES[@]}"; do
       suffix=${backup#"${file}${BACKUP_SUFFIX}."}
       [[ $suffix =~ ^[0-9]{14}$ ]] || continue
     fi
+    if [[ ! -w $directory ]]; then
+      if [[ ! ${read_only_directories[$directory]+present} ]]; then
+        echo "Warning: keeping kvn Omarchy backups in $directory because the directory is read-only." >&2
+        read_only_directories["$directory"]=1
+      fi
+      kept=$((kept + 1))
+      continue
+    fi
     rm -- "$backup"
     echo "Removed $backup"
     removed=$((removed + 1))
   done
 done
 
-if [ "$removed" -eq 0 ]; then
-  echo "No kvn Omarchy backup files found."
-else
+if (( removed )); then
   echo "Removed $removed kvn Omarchy backup file(s)."
+fi
+if (( kept )); then
+  echo "Kept $kept kvn Omarchy backup file(s)."
+elif (( ! removed )); then
+  echo "No kvn Omarchy backup files found."
 fi

@@ -233,8 +233,12 @@ The launcher mode is `0755`.
   the right section before `omarchy.bluetooth`, or before `omarchy.network`, or
   at its end. Setup replaces an older `kvn-tui` command module with this entry.
   `jq` must be installed;
-- `~/.config/hypr/bindings.lua` — optional launcher binding;
-- `~/.config/hypr/hyprland.lua` — floating-window rule.
+- `~/.config/hypr/bindings.lua` and `~/.config/hypr/hyprland.lua` — optional
+  launcher binding and floating-window rule. Setup and cleanup follow
+  symlinks and edit their targets. Both commands warn and skip a config if
+  they cannot read it or lack write access to the file or a directory needed
+  for the edit. If the `~/.config/hypr` directory is itself an unresolvable
+  symlink, both commands warn and skip editing and reloading Hyprland.
 - `~/.local/share/applications/kvn.desktop` — Apps menu entry searchable by
   `kvn`, `kvn-tui`, `vpn`, `tui`, `terminal`, and `sing-box`. It opens or
   focuses the TUI directly. Setup backs up and removes the old `kvn-tui.desktop` entry
@@ -277,6 +281,7 @@ kvn clean --omarchy-backups
 ```
 
 It does not touch the plugin, launcher, keybinding, or window rule.
+Backup cleanup warns and leaves files in read-only directories.
 
 To remove the whole integration, run without `sudo`:
 
