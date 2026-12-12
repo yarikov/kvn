@@ -31,10 +31,11 @@ const OMARCHY_EDITED_FILES: [(&str, &[&str]); 3] = [
     (".config/hypr/hyprland.lua", &["-- kvn-tui "]),
 ];
 
-const OMARCHY_BACKUP_DIRS: [&str; 5] = [
+const OMARCHY_BACKUP_DIRS: [&str; 6] = [
     ".config/omarchy",
     ".config/hypr",
     ".config/waybar",
+    ".local/bin",
     ".local/share/applications",
     ".local/share/icons/hicolor/scalable/apps",
 ];

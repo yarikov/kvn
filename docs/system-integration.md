@@ -207,13 +207,11 @@ Omarchy 4 or newer is required; the installer aborts on older releases, and
 This command runs without sudo and changes only the current user's files.
 Running it as root is rejected to prevent changes under `/root`. `--omarchy`
 cannot be combined with `--polkit` or `--killswitch`; run user-level and
-system-level commands separately. It installs this executable launcher:
-
-```text
-~/.local/bin/omarchy-launch-kvn-tui
-```
-
-The launcher mode is `0755`.
+system-level commands separately. The optional keybinding toggles the omakvn
+panel and falls back to launching the full TUI through `kvn.desktop`.
+Running setup again updates an older managed keybinding and removes backups of
+the old launcher. It also removes the old launcher once the bindings no longer
+reference it. Update custom shortcuts that reference the old launcher separately.
 
 ### What the installer updates
 
@@ -234,15 +232,16 @@ The launcher mode is `0755`.
   at its end. Setup replaces an older `kvn-tui` command module with this entry.
   `jq` must be installed;
 - `~/.config/hypr/bindings.lua` and `~/.config/hypr/hyprland.lua` — optional
-  launcher binding and floating-window rule. Setup and cleanup follow
-  symlinks and edit their targets. Both commands warn and skip a config if
+  launcher binding and floating-window rule for `yarikov.kvn`. Running setup
+  again updates the managed rule in place. Setup and cleanup follow symlinks
+  and edit their targets. Both commands warn and skip a config if
   they cannot read it or lack write access to the file or a directory needed
   for the edit. If the `~/.config/hypr` directory is itself an unresolvable
   symlink, both commands warn and skip editing and reloading Hyprland.
 - `~/.local/share/applications/kvn.desktop` — Apps menu entry searchable by
   `kvn`, `kvn-tui`, `vpn`, `tui`, `terminal`, and `sing-box`. It opens or
-  focuses the TUI directly. Setup backs up and removes the old `kvn-tui.desktop` entry
-  and migrates its Dock pin in place.
+  focuses the TUI using the window app ID `yarikov.kvn`. Setup backs up and
+  removes the old `kvn-tui.desktop` entry and migrates its Dock pin in place.
 - Omarchy 4.6 draws the kvn shield in the active theme's colors. Choose
   **Papercraft** or **Arcade** under **Appearance → Icons**. The kvn package
   installs the templates at `/usr/share/omarchy/icons/papercraft/kvn.svg.tpl`
@@ -294,8 +293,8 @@ directly when no live Omarchy Shell answers and the directory is an omakvn
 checkout), drops the kvn widget from `~/.config/omarchy/shell.json`, deletes the
 `-- kvn-tui keybinding` block from `~/.config/hypr/bindings.lua` and the
 `-- kvn-tui window rule` block from `~/.config/hypr/hyprland.lua`, removes the
-launcher, Apps entries and legacy icon, and finally deletes the backups as
-`--omarchy-backups` does:
+legacy launcher, the Apps entries and the legacy icon, and then
+deletes the backups as `--omarchy-backups` does:
 
 ```text
 ~/.local/bin/omarchy-launch-kvn-tui
