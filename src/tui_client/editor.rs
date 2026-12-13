@@ -3,12 +3,14 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use ratatui::layout::Size;
 
 use crate::app::model::SourceRow;
 use crate::app::msg::{ConfigEditResult, IpcCommand, StateSnapshot};
@@ -30,6 +32,7 @@ const OMARCHY_FALLBACK_EDITOR: &str = "nvim";
 const OMARCHY_BLOCKING_EDITORS: [&str; 9] = [
     "nvim", "vim", "nano", "micro", "hx", "helix", "fresh", "emacs", "plain",
 ];
+const EDITOR_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EditorTarget {
@@ -161,15 +164,20 @@ impl<'a> ExternalEditor<'a> {
     }
 
     fn run(&mut self, path: &Path, line: Option<usize>) -> Result<()> {
-        if let Some(terminal) = self.terminal.as_deref_mut() {
-            input::discard_pending_input();
-            terminal.draw(crate::ui::layout::draw_editor_wait)?;
-        }
-        let status = self
-            .command
-            .command(path, line)
-            .status()
-            .with_context(|| format!("Failed to launch editor: {}", self.command.program))?;
+        let mut command = self.command.command(path, line);
+        let launch_error = || format!("Failed to launch editor: {}", self.command.program);
+        let status = match self.terminal.as_deref_mut() {
+            Some(terminal) => {
+                input::discard_pending_input();
+                let size = terminal
+                    .draw(crate::ui::layout::draw_editor_wait)?
+                    .area
+                    .as_size();
+                let child = command.spawn().with_context(launch_error)?;
+                wait_for_graphical_editor(terminal, child, size)?
+            }
+            None => command.status().with_context(launch_error)?,
+        };
         anyhow::ensure!(
             status.success(),
             "Editor exited with non-zero status: {status}"
@@ -183,6 +191,31 @@ impl<'a> ExternalEditor<'a> {
             None => retry::retry_edit(message),
         }
     }
+}
+
+fn wait_for_graphical_editor(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    mut child: Child,
+    mut size: Size,
+) -> Result<ExitStatus> {
+    let result: Result<ExitStatus> = (|| loop {
+        if let Some(status) = child.try_wait().context("Failed to wait for editor")? {
+            return Ok(status);
+        }
+        if terminal.size()? != size {
+            size = terminal
+                .draw(crate::ui::layout::draw_editor_wait)?
+                .area
+                .as_size();
+        }
+        thread::sleep(EDITOR_POLL_INTERVAL);
+    })();
+    if let Err(error) = &result {
+        child
+            .wait()
+            .with_context(|| format!("After waiting for the graphical editor failed: {error:#}"))?;
+    }
+    result
 }
 
 enum LineJump {
