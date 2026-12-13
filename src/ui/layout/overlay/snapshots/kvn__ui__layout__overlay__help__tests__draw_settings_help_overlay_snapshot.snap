@@ -8,17 +8,18 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 ┌ Profiles ─────────────────────────────────────────────┐┌ Logs ────────────────────────────────────────────────┐
 │ No sources. Press p to paste ┌─────────────────────────────────────────────────┐                              │
 │URL from clipboard.           │ Navigation                                      ┃                              │
+│                              │ j/↓        Move down                            ┃                              │
+│                              │ k/↑        Move up                              ┃                              │
+│                              │ gg/G       Go to first / last                   ┃                              │
 │                              │ Ctrl+h/←   Focus left pane                      ┃                              │
 │                              │ Ctrl+l/→   Focus right pane                     ┃                              │
-│                              │ j/k, ↑/↓   Move or scroll                       ┃                              │
-│                              │ gg/G       Go to first / last                   ┃                              │
 │                              │                                                 ┃                              │
 │                              │ Settings                                        ┃                              │
 │                              │ Space      Open or close settings               ┃                              │
 │                              │ Space e    Open settings.json in $EDITOR        ┃                              │
 │                              │ Space c    Connection                           ┃                              │
 │                              │ Space d    DNS                                  ┃                              │
-│                              │ Space i    Interface                            ┃                              │
+│                              │ Space i    Interface                            │                              │
 │                              │ Space r    Routing                              │                              │
 │                              │                                                 │                              │
 │                              │ Dialogs                                         │                              │
@@ -30,7 +31,6 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                              │ Profiles                                        │                              │
 │                              │ Enter      Connect selected profile             │                              │
 │                              │ e          Open profiles.json in $EDITOR        │                              │
-│                              │ y          Yank profile or subscription         │                              │
 │                              │                                                 │                              │
 │                              │                    q/󱊷 close                    │                              │
 │                              └─────────────────────────────────────────────────┘                              │

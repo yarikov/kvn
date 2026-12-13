@@ -4,15 +4,15 @@ expression: "snapshot_terminal(&model, MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT)"
 ---
 ┌ Traffi ┌─────────────────────────────────────────────────┐ ────────┐
 │ ↑ 0.0  │ Navigation                                      ┃ nnectio │
-└─────── │ Ctrl+h/←   Focus left pane                      ┃ ────────┘
-┌ Profil │ Ctrl+l/→   Focus right pane                     │ ────────┐
-│ No sou │ j/k, ↑/↓   Move or scroll                       │ from    │
-│clipboa │ gg/G       Go to first / last                   │         │
+└─────── │ j/↓        Move down                            ┃ ────────┘
+┌ Profil │ k/↑        Move up                              │ ────────┐
+│ No sou │ gg/G       Go to first / last                   │ from    │
+│clipboa │ Ctrl+h/←   Focus left pane                      │         │
+│        │ Ctrl+l/→   Focus right pane                     │         │
 │        │                                                 │         │
 │        │ Profiles                                        │         │
 │        │ Enter      Connect selected profile             │         │
 │        │ e          Open profiles.json in $EDITOR        │         │
-│        │ y          Yank profile or subscription         │         │
 │        │                                                 │         │
 │        │                    q/󱊷 close                    │         │
 └─────── └─────────────────────────────────────────────────┘ ────────┘

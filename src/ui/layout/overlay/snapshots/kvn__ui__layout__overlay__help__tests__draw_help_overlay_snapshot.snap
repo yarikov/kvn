@@ -8,17 +8,18 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 ┌ Profiles ─────────────────────────────────────────────┐┌ Logs ────────────────────────────────────────────────┐
 │ No sources. Press p to paste ┌─────────────────────────────────────────────────┐                              │
 │URL from clipboard.           │ Navigation                                      ┃                              │
+│                              │ j/↓        Move down                            ┃                              │
+│                              │ k/↑        Move up                              ┃                              │
+│                              │ gg/G       Go to first / last                   ┃                              │
 │                              │ Ctrl+h/←   Focus left pane                      ┃                              │
 │                              │ Ctrl+l/→   Focus right pane                     ┃                              │
-│                              │ j/k, ↑/↓   Move or scroll                       ┃                              │
-│                              │ gg/G       Go to first / last                   ┃                              │
 │                              │                                                 ┃                              │
 │                              │ Profiles                                        ┃                              │
 │                              │ Enter      Connect selected profile             ┃                              │
 │                              │ e          Open profiles.json in $EDITOR        ┃                              │
 │                              │ y          Yank profile or subscription         ┃                              │
 │                              │ p          Paste profile or subscription        ┃                              │
-│                              │ d          Delete profile or subscription       ┃                              │
+│                              │ d          Delete profile or subscription       │                              │
 │                              │ Alt+j/↓    Move profile or subscription down    │                              │
 │                              │ Alt+k/↑    Move profile or subscription up      │                              │
 │                              │ u/U        Update subscription / geo            │                              │
@@ -30,7 +31,6 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                              │ Shift+V    Select multiple logs                 │                              │
 │                              │ j/k        Extend selection by one log          │                              │
 │                              │ gg/G       Extend selection to first / last     │                              │
-│                              │ Esc        Cancel log selection                 │                              │
 │                              │                                                 │                              │
 │                              │                    q/󱊷 close                    │                              │
 │                              └─────────────────────────────────────────────────┘                              │

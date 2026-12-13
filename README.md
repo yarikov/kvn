@@ -237,10 +237,10 @@ detected problems.
 | `Enter` | Connect to selected profile |
 | `e` | Open `profiles.json` in `$VISUAL` or `$EDITOR` |
 | `y` | Yank selected profile or subscription |
-| `p` / `Ctrl+V` | Paste profile or subscription from clipboard |
+| `p` | Paste profile or subscription from clipboard |
 | `d` | Delete selected profile or subscription |
-| `Alt+j` / `Alt+↓` | Move selected profile or subscription down |
-| `Alt+k` / `Alt+↑` | Move selected profile or subscription up |
+| `Alt+j/↓` | Move selected profile or subscription down |
+| `Alt+k/↑` | Move selected profile or subscription up |
 | `u` / `U` | Update selected subscription / geo |
 | `i` / `I` | Cycle subscription / geo auto-update |
 | `t` / `T` | Test selected / all profiles |

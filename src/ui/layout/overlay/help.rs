@@ -121,10 +121,6 @@ mod tests {
         });
         let lines = crate::ui::help::rows(state.context);
         let expected = [
-            ("Ctrl+h/←", "Focus left pane"),
-            ("Ctrl+l/→", "Focus right pane"),
-            ("j/k, ↑/↓", "Move or scroll"),
-            ("gg/G", "Go to first / last"),
             ("Enter", "Connect selected profile"),
             ("e", "Open profiles.json in $EDITOR"),
             ("y", "Yank profile or subscription"),

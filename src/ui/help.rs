@@ -38,10 +38,11 @@ const BASE_ORDER: &[HelpGroup] = &[
 ];
 
 const NAVIGATION: &[(&str, &str)] = &[
+    ("j/↓", "Move down"),
+    ("k/↑", "Move up"),
+    ("gg/G", "Go to first / last"),
     ("Ctrl+h/←", "Focus left pane"),
     ("Ctrl+l/→", "Focus right pane"),
-    ("j/k, ↑/↓", "Move or scroll"),
-    ("gg/G", "Go to first / last"),
 ];
 
 const SOURCES: &[(&str, &str)] = &[
