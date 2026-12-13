@@ -1,11 +1,14 @@
 use std::collections::HashSet;
 use std::env;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
 
 use crate::app::model::SourceRow;
 use crate::app::msg::{ConfigEditResult, IpcCommand, StateSnapshot};
@@ -19,13 +22,13 @@ use crate::config::profile::{
 mod retry;
 mod routing;
 
-use retry::retry_edit;
+use super::input;
 pub use routing::{open_routing_editor, resolve_routing_rules_conflict, submit_routing_rules};
 
 const OMARCHY_LAUNCHER: &str = "omarchy-launch-editor";
 const OMARCHY_FALLBACK_EDITOR: &str = "nvim";
-const OMARCHY_BLOCKING_EDITORS: [&str; 8] = [
-    "nvim", "vim", "nano", "micro", "hx", "helix", "fresh", "emacs",
+const OMARCHY_BLOCKING_EDITORS: [&str; 9] = [
+    "nvim", "vim", "nano", "micro", "hx", "helix", "fresh", "emacs", "plain",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +69,7 @@ fn command_exists(command: &str) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct EditorCommand {
+pub(super) struct EditorCommand {
     program: String,
     args: Vec<String>,
 }
@@ -92,9 +95,11 @@ impl EditorCommand {
         configured: Option<String>,
         is_installed: impl Fn(&str) -> bool,
     ) -> Result<Self> {
-        let program = configured
-            .filter(|editor| is_installed(editor))
-            .unwrap_or_else(|| OMARCHY_FALLBACK_EDITOR.to_string());
+        let program = match configured {
+            Some(editor) if editor == "sublime_text" && is_installed("subl") => "subl".to_string(),
+            Some(editor) if is_installed(&editor) => editor,
+            _ => OMARCHY_FALLBACK_EDITOR.to_string(),
+        };
         if matches!(line_jump(&program), LineJump::PlusArgument)
             && !OMARCHY_BLOCKING_EDITORS.contains(&program_name(&program))
         {
@@ -111,11 +116,72 @@ impl EditorCommand {
     }
 
     fn wait_until_closed(mut self) -> Self {
-        let detaches = !matches!(line_jump(&self.program), LineJump::PlusArgument);
-        if detaches && !self.args.iter().any(|arg| arg == "--wait" || arg == "-w") {
+        if self.needs_wait_flag() && !self.args.iter().any(|arg| arg == "--wait" || arg == "-w") {
             self.args.push("--wait".to_string());
         }
         self
+    }
+
+    fn needs_wait_flag(&self) -> bool {
+        !matches!(line_jump(&self.program), LineJump::PlusArgument)
+    }
+
+    pub(super) fn is_graphical(&self) -> bool {
+        program_name(&self.program) == "plain" || self.needs_wait_flag()
+    }
+
+    fn command(&self, path: &Path, line: Option<usize>) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(&self.args);
+        match line {
+            Some(line) => command.args(editor_args(&self.program, path, line)),
+            None => command.arg(path),
+        };
+        if self.is_graphical() {
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        }
+        command
+    }
+}
+
+pub(super) struct ExternalEditor<'a> {
+    command: EditorCommand,
+    terminal: Option<&'a mut Terminal<CrosstermBackend<io::Stdout>>>,
+}
+
+impl<'a> ExternalEditor<'a> {
+    pub(super) fn new(
+        command: EditorCommand,
+        terminal: Option<&'a mut Terminal<CrosstermBackend<io::Stdout>>>,
+    ) -> Self {
+        Self { command, terminal }
+    }
+
+    fn run(&mut self, path: &Path, line: Option<usize>) -> Result<()> {
+        if let Some(terminal) = self.terminal.as_deref_mut() {
+            input::discard_pending_input();
+            terminal.draw(crate::ui::layout::draw_editor_wait)?;
+        }
+        let status = self
+            .command
+            .command(path, line)
+            .status()
+            .with_context(|| format!("Failed to launch editor: {}", self.command.program))?;
+        anyhow::ensure!(
+            status.success(),
+            "Editor exited with non-zero status: {status}"
+        );
+        Ok(())
+    }
+
+    fn retry(&mut self, message: &str) -> Result<bool> {
+        match self.terminal.as_deref_mut() {
+            Some(terminal) => retry::read_retry_prompt(terminal, message),
+            None => retry::retry_edit(message),
+        }
     }
 }
 
@@ -226,7 +292,7 @@ fn preserve_invalid_edit(snapshot: EditorSnapshot) -> Result<PathBuf> {
     }
 }
 
-fn prepared_editor() -> Result<EditorCommand> {
+pub(super) fn prepared_editor() -> Result<EditorCommand> {
     Ok(EditorCommand::parse(&detect_editor())
         .bypass_omarchy_launcher()?
         .wait_until_closed())
@@ -236,18 +302,19 @@ pub fn open_config_editor(
     file: ConfigFile,
     target: Option<String>,
     config: Config,
+    editor: &mut ExternalEditor<'_>,
 ) -> Result<EditorOutcome> {
     match file {
-        ConfigFile::Profiles => edit_config_file::<ProfilesDocument>(target, config),
-        ConfigFile::Settings => edit_config_file::<SettingsDocument>(target, config),
+        ConfigFile::Profiles => edit_config_file::<ProfilesDocument>(target, config, editor),
+        ConfigFile::Settings => edit_config_file::<SettingsDocument>(target, config, editor),
     }
 }
 
 fn edit_config_file<D: ConfigDocument>(
     target: Option<String>,
     config: Config,
+    editor: &mut ExternalEditor<'_>,
 ) -> Result<EditorOutcome> {
-    let editor = prepared_editor()?;
     let path = D::snapshot_path()?;
     let json_schema = write_editor_schema(D::SCHEMA_FILE_NAME, &D::json_schema());
     crate::config::save_editor_snapshot_at(D::FILE, &path, &config, json_schema.clone())
@@ -270,7 +337,7 @@ fn edit_config_file<D: ConfigDocument>(
         context: config,
         json_schema,
     };
-    let result = edit_until_saved(&path, &mut session, &editor, line, &original);
+    let result = edit_until_saved(&path, &mut session, editor, line, &original);
     finish_edit(snapshot, &original, result)
 }
 
@@ -453,21 +520,12 @@ impl<D: ConfigDocument> EditSession for ConfigEdit<D> {
 fn edit_until_saved<S: EditSession>(
     path: &Path,
     session: &mut S,
-    editor: &EditorCommand,
+    editor: &mut ExternalEditor<'_>,
     mut line: Option<usize>,
     opened: &[u8],
 ) -> Result<EditorOutcome> {
     loop {
-        let args = match line {
-            Some(line) => editor_args(&editor.program, path, line),
-            None => vec![path.display().to_string()],
-        };
-        let status = Command::new(&editor.program)
-            .args(&editor.args)
-            .args(args)
-            .status()
-            .with_context(|| format!("Failed to launch editor: {}", editor.program))?;
-        anyhow::ensure!(status.success(), "Editor exited with non-zero status");
+        editor.run(path, line)?;
         let contents = fs::read_to_string(path).context("Failed to read editor snapshot")?;
         if contents.as_bytes() == opened {
             return Ok(EditorOutcome::Unchanged);
@@ -476,7 +534,7 @@ fn edit_until_saved<S: EditSession>(
             Ok(edited) => edited,
             Err(issue) => {
                 line = issue.line;
-                if retry_edit(&issue.message)? {
+                if editor.retry(&issue.message)? {
                     continue;
                 }
                 return Ok(EditorOutcome::Cancelled { recovery: None });
@@ -488,7 +546,7 @@ fn edit_until_saved<S: EditSession>(
                 let document = session.rebase(*current, &edited);
                 crate::atomic_write::write(path, document.as_bytes())?;
                 line = crate::config::merge::resolution::first_marker_line(&document);
-                if !retry_edit(&conflict_message(&paths))? {
+                if !editor.retry(&conflict_message(&paths))? {
                     return Ok(EditorOutcome::Cancelled { recovery: None });
                 }
             }
@@ -814,6 +872,11 @@ mod tests {
         assert!(issue.message.contains("remove all conflict markers"));
     }
 
+    fn open_test_profiles_editor() -> Result<EditorOutcome> {
+        let mut editor = ExternalEditor::new(prepared_editor()?, None);
+        open_config_editor(ConfigFile::Profiles, None, Config::default(), &mut editor)
+    }
+
     #[test]
     fn saving_without_net_changes_before_editor_failure_does_not_create_recovery() {
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
@@ -834,8 +897,7 @@ mod tests {
             fs::write(&script, format!(
                 "contents=$(cat -- \"$1\")\n{interim_edit}\nprintf '%s\\n' \"$contents\" > \"$1\"\nexit 1\n"
             )).unwrap();
-            let error =
-                open_config_editor(ConfigFile::Profiles, None, Config::default()).unwrap_err();
+            let error = open_test_profiles_editor().unwrap_err();
             assert!(format!("{error:#}").contains("non-zero status"));
             assert!(!recovery.exists());
             assert!(!format!("{error:#}").contains("Edited version saved"));
@@ -851,7 +913,7 @@ mod tests {
         let _visual = crate::test_helpers::EnvVarGuard::set("VISUAL", "true");
 
         assert_eq!(
-            open_config_editor(ConfigFile::Profiles, None, Config::default()).unwrap(),
+            open_test_profiles_editor().unwrap(),
             EditorOutcome::Unchanged
         );
     }
@@ -864,7 +926,7 @@ mod tests {
         let _config = crate::test_helpers::EnvVarGuard::set("XDG_CONFIG_HOME", dir.path());
         let _visual =
             crate::test_helpers::EnvVarGuard::set("VISUAL", dir.path().join("missing-editor"));
-        let error = open_config_editor(ConfigFile::Profiles, None, Config::default()).unwrap_err();
+        let error = open_test_profiles_editor().unwrap_err();
         assert!(format!("{error:#}").contains("Failed to launch editor"));
         assert!(!dir.path().join("kvn-tui/recovery").exists());
     }
@@ -1281,6 +1343,40 @@ mod tests {
     }
 
     #[test]
+    fn omarchy_default_runs_plain_without_a_wait_flag() {
+        let plain = EditorCommand::omarchy_default(Some("plain".into()), |_| true).unwrap();
+        assert_eq!(plain.wait_until_closed(), editor("plain", &[]));
+    }
+
+    #[test]
+    fn graphical_editor_uses_no_terminal_streams() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let dir = TempDir::new().unwrap();
+        let plain = dir.path().join("plain");
+        fs::write(
+            &plain,
+            "#!/bin/sh\n[ /proc/self/fd/0 -ef /dev/null ] && [ /proc/self/fd/1 -ef /dev/null ] && [ /proc/self/fd/2 -ef /dev/null ]\n",
+        )
+        .unwrap();
+        fs::set_permissions(&plain, fs::Permissions::from_mode(0o700)).unwrap();
+        let command = editor(plain.to_str().unwrap(), &[]);
+        let mut editor = ExternalEditor::new(command, None);
+        editor.run(&dir.path().join("profiles.json"), None).unwrap();
+    }
+
+    #[test]
+    fn omarchy_default_accepts_either_command_for_legacy_sublime_choice() {
+        for installed in ["subl", "sublime_text"] {
+            let configured = Some("sublime_text".into());
+            let selected =
+                EditorCommand::omarchy_default(configured, |name| name == installed).unwrap();
+            assert_eq!(selected, editor(installed, &[]));
+        }
+    }
+
+    #[test]
     fn graphical_editors_wait_until_the_file_is_closed() {
         for program in ["code", "/usr/bin/codium", "cursor", "zeditor", "subl"] {
             assert_eq!(
@@ -1305,7 +1401,7 @@ mod tests {
             nvim
         );
         assert_eq!(
-            EditorCommand::omarchy_default(Some("micro".into()), |_| false).unwrap(),
+            EditorCommand::omarchy_default(Some("plain".into()), |_| false).unwrap(),
             nvim
         );
     }

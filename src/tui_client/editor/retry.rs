@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use ratatui::backend::CrosstermBackend;
+use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
@@ -17,7 +17,6 @@ use crate::tui_client::input::{self, InputEvent, PausedInputReader};
 pub(super) fn retry_edit(message: &str) -> Result<bool> {
     let mut output = io::stdout().lock();
     enable_raw_mode().context("Failed to enable retry prompt input")?;
-    input::discard_pending_input();
     let mut keyboard_enabled = false;
     let result = (|| {
         output.execute(EnterAlternateScreen)?;
@@ -26,17 +25,7 @@ pub(super) fn retry_edit(message: &str) -> Result<bool> {
         input::enable_bracketed_paste(&mut output)?;
         let mut terminal = Terminal::new(CrosstermBackend::new(&mut output))?;
         terminal.clear()?;
-        let mut reader = PausedInputReader::new()?;
-        let mut prompt = RetryPrompt::default();
-        loop {
-            terminal.draw(|frame| prompt.draw(frame, message))?;
-            let Some(events) = reader.read_events()? else {
-                return Ok(false);
-            };
-            if let Some(answer) = events.iter().find_map(|event| prompt.handle(event)) {
-                return Ok(answer);
-            }
-        }
+        read_retry_prompt(&mut terminal, message)
     })();
     let mut failures = Vec::new();
     let mut record = |result: io::Result<()>| {
@@ -55,6 +44,24 @@ pub(super) fn retry_edit(message: &str) -> Result<bool> {
     record(disable_raw_mode());
     finish_prompt(result, failures)
         .with_context(|| format!("While showing editor issue: {message}"))
+}
+
+pub(super) fn read_retry_prompt(
+    terminal: &mut Terminal<impl Backend<Error = io::Error>>,
+    message: &str,
+) -> Result<bool> {
+    input::discard_pending_input();
+    let mut reader = PausedInputReader::new()?;
+    let mut prompt = RetryPrompt::default();
+    loop {
+        terminal.draw(|frame| prompt.draw(frame, message))?;
+        let Some(events) = reader.read_events()? else {
+            return Ok(false);
+        };
+        if let Some(answer) = events.iter().find_map(|event| prompt.handle(event)) {
+            return Ok(answer);
+        }
+    }
 }
 
 fn finish_prompt(result: Result<bool>, failures: Vec<String>) -> Result<bool> {
