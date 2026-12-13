@@ -155,8 +155,7 @@ Hyprland. If you do not use it, skip this section. Omarchy 4 or newer is
 required.
 
 Set up the standalone [omakvn](https://github.com/yarikov/omakvn) Quickshell bar
-plugin together with the `kvn` Apps menu entry, Hyprland shortcuts, and
-floating-window rules:
+plugin together with the `kvn` Apps menu entry and optional Hyprland shortcut:
 
 ```bash
 kvn setup --omarchy

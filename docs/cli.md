@@ -237,7 +237,7 @@ sudo kvn setup --polkit --killswitch
 
 | Option | Run as | Installs |
 |--------|--------|----------|
-| `--omarchy` | your user, without `sudo` | The Omarchy bar plugin, launcher, keybinding, and window rule ([details](system-integration.md#omarchy-setup)) |
+| `--omarchy` | your user, without `sudo` | The Omarchy bar plugin, launcher, and optional keybinding ([details](system-integration.md#omarchy-setup)) |
 | `--polkit` | `sudo` | Passwordless DNS management, needed for auto-connect ([details](system-integration.md#polkit-setup)) |
 | `--killswitch` | `sudo` | The nftables kill switch ([details](system-integration.md#kill-switch-setup)) |
 
