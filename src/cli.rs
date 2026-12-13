@@ -1874,6 +1874,12 @@ esac
         assert_eq!(format_rate(3 * 1024 * 1024 * 1024), "3.0 GiB");
     }
 
+    const LEGACY_WINDOW_RULE_BLOCK: &str = r#"-- kvn-tui window rule: begin
+-- Float, center, and size kvn like other Omarchy TUIs.
+o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
+-- kvn-tui window rule: end
+"#;
+
     #[test]
     fn omarchy_v4_installer_updates_shell_and_lua_idempotently() {
         let (root, home) = installer_fixture(4);
@@ -1925,8 +1931,7 @@ esac
         assert!(bindings.contains(r#"hl.unbind("SUPER + CTRL + K")"#));
         assert!(bindings.contains(r#"o.bind("SUPER + CTRL + K", "kvn VPN client", [=["#));
         let rules = fs::read_to_string(hypr.join("hyprland.lua")).unwrap();
-        assert_eq!(rules.matches("-- kvn-tui window rule: begin").count(), 1);
-        assert!(rules.contains(r#"o.window("^yarikov\\.kvn$""#));
+        assert_eq!(rules, "-- personal rules\n");
 
         assert!(!home.join(".local/bin").exists());
         let desktop_entry =
@@ -1959,9 +1964,8 @@ esac
                 .to_string_lossy()
                 .starts_with("shell.json.bak.before-kvn-tui.")
         );
-        for file in ["bindings.lua", "hyprland.lua"] {
-            assert_eq!(backup_files(&hypr.join(file)).len(), 1);
-        }
+        assert_eq!(backup_files(&hypr.join("bindings.lua")).len(), 1);
+        assert!(backup_files(&hypr.join("hyprland.lua")).is_empty());
     }
 
     #[test]
@@ -2177,7 +2181,7 @@ esac
     }
 
     #[test]
-    fn omarchy_installer_migrates_the_managed_window_rule_in_place() {
+    fn omarchy_installer_removes_the_legacy_window_rule_from_a_linked_config() {
         let (root, home) = installer_fixture(4);
         write_omarchy_v4_config(&home);
         let rules = home.join(".config/hypr/hyprland.lua");
@@ -2186,19 +2190,13 @@ esac
         fs::rename(&rules, &dotfile).unwrap();
         symlink(&dotfile, &rules).unwrap();
 
-        let old_pattern = r"^org\\.omarchy\\.kvn-tui$";
-        let new_pattern = r"^yarikov\\.kvn$";
-        let personal_rule = format!(r#"o.window("{old_pattern}", {{ opacity = "1.0" }})"#);
-        let managed_rule = format!(r#"o.window("{old_pattern}", {{ tag = "+floating-window" }})"#);
-        let original = format!(
-            "{personal_rule}\n-- kvn-tui window rule: begin\n-- Float, center, and size kvn like other Omarchy TUIs.\n{managed_rule}\n-- kvn-tui window rule: end\n-- personal configuration\n"
-        );
+        let personal_rule =
+            r#"o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })"#;
+        let original =
+            format!("{personal_rule}\n{LEGACY_WINDOW_RULE_BLOCK}-- personal configuration");
         fs::write(&dotfile, &original).unwrap();
 
-        let expected = original.replace(
-            &managed_rule,
-            &managed_rule.replace(old_pattern, new_pattern),
-        );
+        let expected = format!("{personal_rule}\n-- personal configuration");
         for _ in 0..2 {
             assert_success(&run_installer(&root, &home, "n\n"));
             assert_eq!(fs::read_link(&rules).unwrap(), dotfile);
@@ -2245,7 +2243,14 @@ esac
             let dotfiles = home.join("dotfiles");
             let dotfile = dotfiles.join(filename);
             let link_target = Path::new("../../dotfiles").join(filename);
-            let original = fs::read_to_string(&config).unwrap();
+            let personal = fs::read_to_string(&config).unwrap();
+            let original = if filename == "hyprland.lua" {
+                let old = format!("{personal}{LEGACY_WINDOW_RULE_BLOCK}");
+                fs::write(&config, &old).unwrap();
+                old
+            } else {
+                personal.clone()
+            };
             fs::create_dir(&dotfiles).unwrap();
             fs::rename(&config, &dotfile).unwrap();
             symlink(&link_target, &config).unwrap();
@@ -2279,8 +2284,12 @@ esac
             assert_success(&run_installer(&root, &home, input));
             assert_eq!(fs::read_link(&config).unwrap(), link_target);
             let updated = fs::read_to_string(&dotfile).unwrap();
-            assert!(updated.starts_with(&original));
-            assert!(updated.contains(&format!("-- kvn-tui {marker}: begin\n")));
+            if filename == "hyprland.lua" {
+                assert_eq!(updated, personal);
+            } else {
+                assert!(updated.starts_with(&original));
+                assert!(updated.contains(&format!("-- kvn-tui {marker}: begin\n")));
+            }
             let backups = backup_files(&config);
             assert_eq!(backups.len(), 1);
             assert_eq!(fs::read_to_string(&backups[0]).unwrap(), original);
@@ -2569,6 +2578,11 @@ esac
         symlink(link_target, &shell_config).unwrap();
         let hypr_main = home.join(".config/hypr/hyprland.lua");
         let hypr_dotfile = home.join("dotfiles/hyprland.lua");
+        fs::write(
+            &hypr_main,
+            format!("-- personal rules\n{LEGACY_WINDOW_RULE_BLOCK}"),
+        )
+        .unwrap();
         let original_rules = fs::read(&hypr_main).unwrap();
         fs::rename(&hypr_main, &hypr_dotfile).unwrap();
         symlink(&hypr_dotfile, &hypr_main).unwrap();
@@ -2675,7 +2689,7 @@ esac
     }
 
     #[test]
-    fn omarchy_removal_reverts_everything_setup_added() {
+    fn omarchy_removal_reverts_setup_and_removes_the_legacy_window_rule() {
         let (root, home) = installer_fixture(4);
         write_omarchy_v4_config(&home);
         let shell_config = home.join(".config/omarchy/shell.json");
@@ -2691,6 +2705,11 @@ esac
         fs::rename(&bindings, &bindings_dotfile).unwrap();
         symlink(&bindings_dotfile, &bindings).unwrap();
         assert_success(&run_installer(&root, &home, "y\n\n"));
+        fs::write(
+            &hypr_dotfile,
+            format!("-- personal rules\n{LEGACY_WINDOW_RULE_BLOCK}"),
+        )
+        .unwrap();
         fs::create_dir_all(home.join(".local/bin")).unwrap();
         fs::write(
             home.join(".local/bin/omarchy-launch-kvn-tui"),

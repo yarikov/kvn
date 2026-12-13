@@ -116,7 +116,7 @@ detect_omarchy_major() {
   printf '%s\n' "$major"
 }
 
-install_marker_block() {
+edit_marker_block() {
   local file="$1" target="$2" marker="$3" operation="$4" payload="$5"
   if [[ ! -f $target || ! -r $target ]]; then
     echo "Warning: cannot read the Hyprland config at $file; skipping the kvn $marker." >&2
@@ -135,15 +135,20 @@ install_marker_block() {
       $0 == begin {
         if (found) exit 2
         found = managed = 1
-        if (operation == "replace") {
-          print ENVIRON["KVN_HYPR_PAYLOAD"]
-          next
-        }
+      }
+      operation == "remove" && managed && $0 != end {
+        block = block $0 RT
+        if ($0 == ENVIRON["KVN_HYPR_PAYLOAD"]) legacy_rule = 1
+        else if ($0 !~ /^[[:blank:]]*(--|$)/) other_rule = 1
+        next
       }
       $0 == end {
         if (!managed) exit 2
         managed = 0
-        if (operation == "replace") next
+        if (operation == "remove") {
+          if (!legacy_rule || other_rule) printf "%s%s%s", block, $0, RT
+          next
+        }
       }
       operation == "migrate" && managed && /^[[:blank:]]*o[.]bind\(/ &&
         match($0, /[[:blank:]]*\)[[:blank:]]*$/) {
@@ -152,21 +157,20 @@ install_marker_block() {
         if (match(binding, /("omarchy-launch-kvn-tui"|\[=\[.*omarchy-shell shell (summon|toggle) yarikov[.]omakvn .*\]=\])$/))
           $0 = substr(binding, 1, RSTART - 1) ENVIRON["KVN_HYPR_PAYLOAD"] closing
       }
-      operation == "migrate" { printf "%s%s", $0, RT; next }
-      !managed { print }
+      { printf "%s%s", $0, RT }
       END { if (managed) exit 2 }
     ' "$snapshot" >"$rendered"; then
       echo "Error: $file has unpaired or repeated kvn $marker markers." >&2
       return 1
     fi
-  elif [[ $operation == migrate ]]; then
+  elif [[ $operation != append ]]; then
     return 0
   else
     cat -- "$snapshot" >"$rendered"
     printf '\n%s\n' "$payload" >>"$rendered"
   fi
   if cmp -s -- "$snapshot" "$rendered"; then
-    echo "${marker^} already configured."
+    [[ $operation == remove ]] || echo "${marker^} already configured."
     return 0
   fi
   if [[ ! -w $(dirname -- "$target") ]]; then
@@ -193,6 +197,9 @@ install_marker_block() {
   V4_FILES+=("$target")
   replace_if_changed "$V4_HYPR_CONFIG_TMP" "$target" "$file"
   V4_HYPR_CONFIG_TMP=""
+  if [[ $operation == remove ]]; then
+    echo "Removed the legacy kvn $marker from $file."
+  fi
 }
 
 install_hyprland_keybinding() {
@@ -207,7 +214,7 @@ install_hyprland_keybinding() {
 [=[omarchy-shell shell listPlugins 2>/dev/null | jq -e 'any(.[]; .id == "yarikov.omakvn" and .enabled == true)' >/dev/null 2>&1 && omarchy-shell shell toggle yarikov.omakvn '{}' >/dev/null 2>&1 || gio launch "$HOME/.local/share/applications/kvn.desktop"]=]
 EOF
   if grep -Fxq -- "-- kvn-tui keybinding: begin" "$target"; then
-    install_marker_block "$file" "$target" "keybinding" migrate "$binding_command"
+    edit_marker_block "$file" "$target" "keybinding" migrate "$binding_command"
     return
   fi
   if grep -Eq -e "$PANEL_COMMAND_PATTERN" -e "$LEGACY_LAUNCHER_PATTERN" -- "$target"; then
@@ -256,7 +263,7 @@ EOF
     "hl.unbind(\"$binding_lua\")" \
     "o.bind(\"$binding_lua\", \"kvn VPN client\", $binding_command)" \
     '-- kvn-tui keybinding: end'
-  install_marker_block "$file" "$target" "keybinding" append "$block"
+  edit_marker_block "$file" "$target" "keybinding" append "$block"
 }
 
 plugin_dir_created=0
@@ -483,10 +490,8 @@ install_omarchy_v4() {
     echo "Warning: cannot resolve the Hyprland config directory at $hypr_dir; skipping Hyprland changes." >&2
   else
     install_hyprland_keybinding "$hypr_bindings" "$hypr_bindings_target"
-    install_marker_block "$hypr_main" "$hypr_main_target" "window rule" replace '-- kvn-tui window rule: begin
--- Float, center, and size kvn like other Omarchy TUIs.
-o.window("^yarikov\\.kvn$", { tag = "+floating-window" })
--- kvn-tui window rule: end'
+    edit_marker_block "$hypr_main" "$hypr_main_target" "window rule" remove \
+      'o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })'
   fi
 
   local reload_failed=0

@@ -232,9 +232,9 @@ reference it. Update custom shortcuts that reference the old launcher separately
   at its end. Setup replaces an older `kvn-tui` command module with this entry.
   `jq` must be installed;
 - `~/.config/hypr/bindings.lua` and `~/.config/hypr/hyprland.lua` — optional
-  launcher binding and floating-window rule for `yarikov.kvn`. Running setup
-  again updates the managed rule in place. Setup and cleanup follow symlinks
-  and edit their targets. Both commands warn and skip a config if
+  launcher binding and removal of the legacy managed floating rule for
+  `org.omarchy.kvn-tui`. Setup and cleanup follow symlinks and edit their
+  targets. Both commands warn and skip a config if
   they cannot read it or lack write access to the file or a directory needed
   for the edit. If the `~/.config/hypr` directory is itself an unresolvable
   symlink, both commands warn and skip editing and reloading Hyprland.
