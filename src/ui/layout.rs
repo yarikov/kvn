@@ -8,7 +8,7 @@ mod text;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Paragraph, Wrap};
 
 pub(crate) fn wheel_window(
     model: &crate::app::model::Model,
@@ -176,6 +176,26 @@ pub(crate) fn terminal_size_supported(area: Rect) -> bool {
     area.width >= MIN_TERMINAL_WIDTH && area.height >= MIN_TERMINAL_HEIGHT
 }
 
+pub(crate) fn draw_editor_wait(frame: &mut Frame) {
+    let area = frame.area();
+    let message = Paragraph::new(vec![
+        Line::from("Edit the configuration in your editor."),
+        Line::from("Save your changes and close the editor to return to kvn."),
+    ])
+    .wrap(Wrap { trim: true })
+    .centered();
+    let height = message.line_count(area.width).min(usize::from(area.height)) as u16;
+    frame.render_widget(
+        message,
+        Rect::new(
+            area.x,
+            area.y + (area.height - height) / 2,
+            area.width,
+            height,
+        ),
+    );
+}
+
 fn draw_terminal_too_small(frame: &mut Frame, model: &Model, area: Rect) {
     let message_height = area.height.min(3);
     let message_area = Rect::new(
@@ -211,6 +231,15 @@ mod tests {
         APP_WINDOW_COLS, APP_WINDOW_ROWS, model_with_profiles, model_with_subscription,
         render_to_string, snapshot_styles, snapshot_terminal,
     };
+
+    #[test]
+    fn editor_wait_shows_save_and_close_instructions() {
+        insta::assert_snapshot!(render_to_string(
+            APP_WINDOW_COLS,
+            APP_WINDOW_ROWS,
+            draw_editor_wait
+        ));
+    }
 
     #[test]
     fn help_keyboard_round_trip_restores_the_leading_heading_offset() {

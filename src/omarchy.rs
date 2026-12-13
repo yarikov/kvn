@@ -18,11 +18,22 @@ pub fn omarchy_current_dir() -> Option<PathBuf> {
 }
 
 pub fn default_editor() -> Option<String> {
-    let path = state_home()?
-        .join("omarchy")
-        .join("defaults")
-        .join("editor");
-    let raw = std::fs::read_to_string(path).ok()?;
+    let saved = state_home()
+        .and_then(|state| std::fs::read_to_string(state.join("omarchy/defaults/editor")).ok());
+    saved.as_deref().and_then(editor_name).or_else(|| {
+        let output = Command::new("omarchy")
+            .args(["default", "editor"])
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        editor_name(std::str::from_utf8(&output.stdout).ok()?)
+    })
+}
+
+fn editor_name(raw: &str) -> Option<String> {
     let editor = raw.lines().next()?.trim();
     (!editor.is_empty()).then(|| editor.to_string())
 }
@@ -269,19 +280,32 @@ mod tests {
     }
 
     #[test]
-    fn default_editor_reads_the_first_line_of_the_omarchy_default() {
+    fn default_editor_prefers_the_saved_choice_to_the_command() {
         let _guard = ENV_LOCK.lock().unwrap();
-        let config = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
-        let _env = isolate_xdg(config.path(), state.path());
+        let bin = tempfile::tempdir().unwrap();
+        let _state = EnvGuard::set("XDG_STATE_HOME", state.path());
+        let _path = EnvGuard::set("PATH", bin.path());
         assert_eq!(default_editor(), None);
 
-        let defaults = state.path().join("omarchy").join("defaults");
+        let command = bin.path().join("omarchy");
+        fs::write(
+            &command,
+            "#!/bin/sh\n[ \"$#\" -eq 2 ] && [ \"$1\" = default ] && [ \"$2\" = editor ] || exit 1\nprintf 'plain\\n'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(default_editor().as_deref(), Some("plain"));
+
+        let defaults = state.path().join("omarchy/defaults");
         fs::create_dir_all(&defaults).unwrap();
         fs::write(defaults.join("editor"), "  hx \nnvim\n").unwrap();
         assert_eq!(default_editor().as_deref(), Some("hx"));
 
         fs::write(defaults.join("editor"), "\n").unwrap();
+        assert_eq!(default_editor().as_deref(), Some("plain"));
+
+        fs::write(command, "#!/bin/sh\nprintf 'plain\\n'\nexit 1\n").unwrap();
         assert_eq!(default_editor(), None);
     }
 

@@ -7,7 +7,7 @@ use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 
-use crate::app::model::{AppStatus, RoutingRulesEdit};
+use crate::app::model::{AppStatus, Model, RoutingRulesEdit};
 use crate::config::profile::ConfigFile;
 use crate::config::routing::RoutingConfig;
 use crate::tui_client::{OSC_POINTER_DEFAULT, editor, input};
@@ -46,31 +46,19 @@ pub(super) fn open(state: &mut ClientLoop, file: EditedFile) -> Result<bool> {
         anyhow::bail!("Timed out while pausing terminal input for external editor");
     }
     let label = file.label();
-    let result = leave_terminal(state).and_then(|()| match file {
-        EditedFile::Profiles => {
-            let target = state
-                .model
-                .selected_row()
-                .map(|row| editor::EditorTarget::from(row).pointer());
-            editor::open_config_editor(ConfigFile::Profiles, target, state.model.config.clone())
+    let (result, restored) = match editor::prepared_editor() {
+        Ok(command) if command.is_graphical() => {
+            let mut editor = editor::ExternalEditor::new(command, Some(state.terminal));
+            (edit_file(state.model, file, &mut editor), Ok(()))
         }
-        EditedFile::Settings { pointer } => editor::open_config_editor(
-            ConfigFile::Settings,
-            pointer.map(String::from),
-            state.model.config.clone(),
-        ),
-        EditedFile::Routing => editor::open_routing_editor(
-            state.model.shown_routing_mode(),
-            state.model.routing_settings_row(),
-            state.model.routing_rules_edit(),
-        ),
-        EditedFile::RoutingRulesConflict {
-            edit,
-            current,
-            paths,
-        } => editor::resolve_routing_rules_conflict(edit, *current, &paths),
-    });
-    let restored = restore_terminal(state);
+        Ok(command) => {
+            let mut editor = editor::ExternalEditor::new(command, None);
+            let result =
+                leave_terminal(state).and_then(|()| edit_file(state.model, file, &mut editor));
+            (result, restore_terminal(state))
+        }
+        Err(error) => (Err(error), Ok(())),
+    };
     input::discard_pending_input();
     state.event_reader_control.resume();
     let saved = matches!(result, Ok(editor::EditorOutcome::Saved));
@@ -90,6 +78,38 @@ pub(super) fn open(state: &mut ClientLoop, file: EditedFile) -> Result<bool> {
     state.refresh_pointer_shape()?;
     state.needs_redraw = true;
     Ok(saved)
+}
+
+fn edit_file(
+    model: &Model,
+    file: EditedFile,
+    editor: &mut editor::ExternalEditor<'_>,
+) -> Result<editor::EditorOutcome> {
+    match file {
+        EditedFile::Profiles => {
+            let target = model
+                .selected_row()
+                .map(|row| editor::EditorTarget::from(row).pointer());
+            editor::open_config_editor(ConfigFile::Profiles, target, model.config.clone(), editor)
+        }
+        EditedFile::Settings { pointer } => editor::open_config_editor(
+            ConfigFile::Settings,
+            pointer.map(String::from),
+            model.config.clone(),
+            editor,
+        ),
+        EditedFile::Routing => editor::open_routing_editor(
+            model.shown_routing_mode(),
+            model.routing_settings_row(),
+            model.routing_rules_edit(),
+            editor,
+        ),
+        EditedFile::RoutingRulesConflict {
+            edit,
+            current,
+            paths,
+        } => editor::resolve_routing_rules_conflict(edit, *current, &paths, editor),
+    }
 }
 
 fn editor_status(label: &str, result: Result<editor::EditorOutcome>) -> Option<AppStatus> {

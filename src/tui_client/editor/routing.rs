@@ -5,9 +5,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 use super::{
-    EditIssue, EditSession, EditorCommand, EditorOutcome, EditorSnapshot, conflict_message,
-    diagnostics_issue, edit_until_saved, finish_edit, load_issue, prepared_editor, retry_edit,
-    unresolved_conflicts, write_editor_schema,
+    EditIssue, EditSession, EditorOutcome, EditorSnapshot, ExternalEditor, conflict_message,
+    diagnostics_issue, edit_until_saved, finish_edit, load_issue, unresolved_conflicts,
+    write_editor_schema,
 };
 use crate::app::model::{RoutingRulesEdit, RoutingSettingsRow};
 use crate::app::msg::{IpcCommand, RoutingEditResult};
@@ -65,8 +65,8 @@ pub fn open_routing_editor(
     mode: &str,
     row: RoutingSettingsRow,
     rules_edit: Option<RoutingRulesEdit>,
+    editor: &mut ExternalEditor<'_>,
 ) -> Result<EditorOutcome> {
-    let editor = prepared_editor()?;
     let json_schema = write_editor_schema("routing.schema.json", &routing_json_schema());
     let (base, contents, line) = match rules_edit {
         Some(edit) => {
@@ -90,7 +90,7 @@ pub fn open_routing_editor(
         }
     };
     let mut session = RoutingEdit { base, json_schema };
-    edit_routing(&editor, &mut session, contents, line)
+    edit_routing(editor, &mut session, contents, line)
 }
 
 pub fn submit_routing_rules(edit: &RoutingRulesEdit) -> Result<RoutingEditResult> {
@@ -105,13 +105,13 @@ pub fn resolve_routing_rules_conflict(
     edit: RoutingRulesEdit,
     current: RoutingConfig,
     paths: &[String],
+    editor: &mut ExternalEditor<'_>,
 ) -> Result<EditorOutcome> {
-    let editor = prepared_editor()?;
     let mut session = RoutingEdit {
         base: RoutingEditBase::Parsed(Box::new(edit.base)),
         json_schema: write_editor_schema("routing.schema.json", &routing_json_schema()),
     };
-    if !retry_edit(&format!(
+    if !editor.retry(&format!(
         "routing.json changed on disk after the rules were edited. {}",
         conflict_message(paths)
     ))? {
@@ -119,11 +119,11 @@ pub fn resolve_routing_rules_conflict(
     }
     let document = session.rebase(current, &edit.edited);
     let line = crate::config::merge::resolution::first_marker_line(&document);
-    edit_routing(&editor, &mut session, document, line)
+    edit_routing(editor, &mut session, document, line)
 }
 
 fn edit_routing(
-    editor: &EditorCommand,
+    editor: &mut ExternalEditor<'_>,
     session: &mut RoutingEdit,
     contents: String,
     line: Option<usize>,
