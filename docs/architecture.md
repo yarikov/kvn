@@ -217,8 +217,9 @@ Clients talk to the daemon in newline-delimited JSON over
   plugin sends no commands until it is. `omakvn` reports the Omarchy plugin as
   `{ "state": "missing" | "installed" | "outdated", "required_version": … }`:
   `outdated` means the `version` in its `manifest.json` is older than (or
-  missing from) what this kvn requires, and the TUI then shows a toast with
-  `omarchy plugin update yarikov.omakvn` once per attach.
+  missing from) what this kvn requires. The TUI then shows a toast once per
+  attach and uses the same launcher check as `kvn doctor` to choose between
+  `omarchy plugin update yarikov.omakvn` and `kvn setup --omarchy`.
 - **Reattaching**: a TUI that loses its connection, because the daemon was
   restarted (`systemctl --user restart kvn-tui.service`) or disconnected it,
   reattaches on its own and shows the current state. When the

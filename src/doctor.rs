@@ -880,7 +880,7 @@ fn check_omarchy() -> Vec<Check> {
         (theme, _) => check_omarchy_integration(
             theme,
             crate::omarchy::installed_omakvn(),
-            dirs::home_dir().is_some_and(|home| crate::omarchy::launcher_needs_update(&home)),
+            crate::omarchy::launcher_needs_update(),
         ),
     }
 }
@@ -890,7 +890,9 @@ fn check_omarchy_integration(
     plugin: Option<crate::omarchy::OmakvnPlugin>,
     launcher_files_need_update: bool,
 ) -> Vec<Check> {
-    use crate::omarchy::{OMAKVN_MIN_VERSION, OMAKVN_PLUGIN_ID, OMAKVN_UPDATE_COMMAND};
+    use crate::omarchy::{
+        OMAKVN_MIN_VERSION, OMAKVN_PLUGIN_ID, OMARCHY_SETUP_COMMAND, omakvn_update_command,
+    };
 
     let Some(plugin) = plugin else {
         return vec![Check::warning(
@@ -903,18 +905,15 @@ fn check_omarchy_integration(
         None => format!("{OMAKVN_PLUGIN_ID} without a version"),
     };
     if plugin.state() == crate::omarchy::OmakvnState::Outdated {
-        if launcher_files_need_update {
-            return vec![Check::warning(
-                format!(
-                    "Omarchy integration needs an update — {plugin_version} (minimum {OMAKVN_MIN_VERSION}) and launcher files"
-                ),
-                "Run `kvn setup --omarchy`.",
-            )];
-        }
-        return vec![Check::warning(
-            format!("{plugin_version} is older than {OMAKVN_MIN_VERSION}, which this kvn requires"),
-            format!("Run `{OMAKVN_UPDATE_COMMAND}`."),
-        )];
+        let message = if launcher_files_need_update {
+            format!(
+                "Omarchy integration needs an update — {plugin_version} (minimum {OMAKVN_MIN_VERSION}) and launcher files"
+            )
+        } else {
+            format!("{plugin_version} is older than {OMAKVN_MIN_VERSION}, which this kvn requires")
+        };
+        let command = omakvn_update_command(launcher_files_need_update);
+        return vec![Check::warning(message, format!("Run `{command}`."))];
     }
     let status = match theme {
         Some(theme) => Check::pass(format!(
@@ -926,7 +925,7 @@ fn check_omarchy_integration(
     if launcher_files_need_update {
         checks.push(Check::warning(
             "kvn launcher files need an update",
-            "Run `kvn setup --omarchy` to update the app launcher.",
+            format!("Run `{OMARCHY_SETUP_COMMAND}` to update the app launcher."),
         ));
     }
     checks

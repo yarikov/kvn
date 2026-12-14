@@ -158,9 +158,10 @@ When kvn is installed from the AUR package `kvn-tui-bin`, it warns that the
 package is renamed to `kvn-bin` and gives the command to switch:
 `yay -S kvn-bin`.
 
-On Omarchy it also reports the version of the `yarikov.omakvn` bar plugin. A
-plugin older than this kvn requires is a warning with the command that updates
-it: `omarchy plugin update yarikov.omakvn`.
+On Omarchy it also reports the version of the `yarikov.omakvn` bar plugin.
+If the plugin is older than this kvn requires, the warning prompts you to run
+`omarchy plugin update yarikov.omakvn`. If the launcher files also need an
+update, it prompts you to run `kvn setup --omarchy`.
 
 ## config
 

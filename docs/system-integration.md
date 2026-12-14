@@ -223,9 +223,10 @@ reference it. Update custom shortcuts that reference the old launcher separately
   `SetKillSwitch`, `SetAutoConnect`) out. Running setup again updates the
   official Git checkout. If the path contains anything else, setup removes
   it before installing the official plugin. Each kvn release requires a
-  minimum plugin version. When the installed plugin is older, the TUI and
-  `kvn doctor` show a warning with `omarchy plugin update yarikov.omakvn`,
-  and the snapshot's `omakvn.state` is `outdated`. Setup exits with an error
+  minimum plugin version. When the installed plugin is older, the snapshot's
+  `omakvn.state` is `outdated`. The TUI and `kvn doctor` prompt you to run
+  `omarchy plugin update yarikov.omakvn`, or `kvn setup --omarchy` if the
+  launcher files also need an update. Setup exits with an error
   if the shell plugin registry is unavailable or the install fails;
 - `~/.config/omarchy/shell.json` — the `yarikov.omakvn` bar entry, inserted in
   the right section before `omarchy.bluetooth`, or before `omarchy.network`, or
