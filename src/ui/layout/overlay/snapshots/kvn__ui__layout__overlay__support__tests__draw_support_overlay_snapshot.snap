@@ -18,15 +18,15 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                           │                     Enjoying kvn?                    │                            │
 │                           │                                                      │                            │
 │                           │ If it saves you time, you can say thanks with a      │                            │
-│                           │ coffee.                                              │                            │
+│                           │ coffee or a star on GitHub.                          │                            │
 │                           │                                                      │                            │
 │                           │                  Buy me a coffee ☕                   │                            │
+│                           │                  Star on GitHub ⭐                    │                            │
 │                           │                  Maybe later                         │                            │
 │                           │                  Don't ask again                     │                            │
 │                           │                                                      │                            │
 │                           │                 󰌑 confirm · q/󱊷 close                │                            │
 │                           └──────────────────────────────────────────────────────┘                            │
-│                                                       ││                                                      │
 │                                                       ││                                                      │
 │                                                       ││                                                      │
 │                                                       ││                                                      │

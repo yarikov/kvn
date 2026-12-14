@@ -2,14 +2,14 @@
 source: src/ui/layout/overlay/support.rs
 expression: "snapshot_terminal(&model, MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT)"
 ---
-┌ Traffic ───────────────────────────────────────────────────────────┐
-│ ↑ 0. ┌──────────────────────────────────────────────────────┐ ctio │
-└───── │                     Enjoying kvn?                    │ ─────┘
-┌ Prof │                                                      │ ─────┐
-│ No s │ If it saves you time, you can say thanks with a      │ m    │
-│clipb │ coffee.                                              │      │
-│      │                                                      │      │
+┌ Traf ┌──────────────────────────────────────────────────────┐ ─────┐
+│ ↑ 0. │                     Enjoying kvn?                    │ ctio │
+└───── │                                                      │ ─────┘
+┌ Prof │ If it saves you time, you can say thanks with a      │ ─────┐
+│ No s │ coffee or a star on GitHub.                          │ m    │
+│clipb │                                                      │      │
 │      │                  Buy me a coffee ☕                   │      │
+│      │                  Star on GitHub ⭐                    │      │
 │      │                  Maybe later                         │      │
 │      │                  Don't ask again                     │      │
 │      │                                                      │      │

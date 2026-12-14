@@ -2,6 +2,7 @@ use crate::app::model::{
     DnsSettingsItem, Model, Overlay, RoutingPageLine, SettingsMenuPage, SourceRow,
 };
 use crate::config::profile::GeoRegion;
+use crate::support_prompt::SupportAction;
 
 pub(crate) fn context(overlay: Overlay) -> Overlay {
     match overlay {
@@ -68,7 +69,7 @@ pub(crate) fn list(model: &Model) -> Option<(Vec<Option<usize>>, usize)> {
         Overlay::SettingsMenu(page) => {
             (model.settings_menu_len(page), model.settings_menu_selected)
         }
-        Overlay::Support => (3, model.support_selected),
+        Overlay::Support => (SupportAction::ALL.len(), model.support_selected),
         _ => return None,
     };
     Some(((0..len).map(Some).collect(), selected))

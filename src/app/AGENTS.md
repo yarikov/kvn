@@ -206,10 +206,13 @@ This guide extends the root [`AGENTS.md`](../../AGENTS.md), whose rules apply he
   `daemon/config_io.rs`, the revert is gated on `config_io::onboarding_transition`, read
   before the effect list is filtered — an unrelated failed save must not reopen
   a finished tour.
-- **Support prompt.** The 7-day clock starts from `completed_at`, armed by
+- **Support prompt.** The 30-day clock starts from `completed_at`, armed by
   `persist_onboarding` right after a successful write; `check_prompt` gates on
   `onboarding.is_complete()`. `support_prompt::load_for_daemon` keeps a
-  start-time path only as crash recovery between the two writes.
+  start-time path as crash recovery between the two writes. The donation and
+  GitHub links open in the browser and keep the prompt open. `Maybe later`,
+  `q`, and `Esc` close it and schedule it again in 30 days. `Don't ask again`
+  dismisses it permanently.
 - **First-install defaults.** `Config::for_first_run` (used when
   neither `profiles.json` nor `settings.json` exists, its settings when only
   `settings.json` is missing, and by `kvn config reset --settings`) sets
