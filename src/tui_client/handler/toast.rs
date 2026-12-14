@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crate::app::model::{AppStatus, StatusEvent, StatusKey};
-use crate::omarchy::{OMAKVN_UPDATE_COMMAND, OmakvnState, OmakvnStatus};
+use crate::omarchy::{OmakvnState, OmakvnStatus, launcher_needs_update, omakvn_update_command};
 
 const TOAST_INFO_DURATION: Duration = Duration::from_secs(3);
 const TOAST_ERROR_DURATION: Duration = Duration::from_secs(7);
@@ -54,10 +54,11 @@ impl ToastState {
             return;
         }
         self.outdated_omakvn_shown = true;
+        let command = omakvn_update_command(launcher_needs_update());
         self.show(
             ToastKey::Omakvn,
             AppStatus::Error(format!(
-                "omakvn {} is required; run: {OMAKVN_UPDATE_COMMAND}",
+                "omakvn {} is required. Run {command}",
                 omakvn.required_version
             )),
             now,
@@ -360,10 +361,17 @@ mod tests {
 
     #[test]
     fn an_outdated_omakvn_is_reported_once_per_attach() {
+        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let _home = crate::test_helpers::EnvVarGuard::set("HOME", home.path());
+        let desktop = home.path().join(crate::omarchy::LAUNCHER_DESKTOP_PATH);
+        std::fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        std::fs::write(&desktop, crate::omarchy::LAUNCHER_DESKTOP_ENTRY).unwrap();
+
         let now = Instant::now();
         let outdated = OmakvnStatus {
             state: OmakvnState::Outdated,
-            ..OmakvnStatus::default()
+            required_version: "1.3.0".into(),
         };
         let mut toasts = ToastState::new(0);
 
@@ -375,7 +383,7 @@ mod tests {
         assert_eq!(
             toasts.statuses(),
             [&AppStatus::Error(
-                "omakvn 1.2.0 is required; run: omarchy plugin update yarikov.omakvn".into()
+                "omakvn 1.3.0 is required. Run omarchy plugin update yarikov.omakvn".into()
             )]
         );
 
@@ -384,8 +392,14 @@ mod tests {
         toasts.observe_omakvn(&outdated, now);
         assert!(toasts.statuses().is_empty());
 
+        std::fs::write(desktop, "[Desktop Entry]\nName=Old kvn\n").unwrap();
         toasts.reattach(0);
         toasts.observe_omakvn(&outdated, now);
-        assert_eq!(toasts.statuses().len(), 1);
+        assert_eq!(
+            toasts.statuses(),
+            [&AppStatus::Error(
+                "omakvn 1.3.0 is required. Run kvn setup --omarchy".into()
+            )]
+        );
     }
 }
