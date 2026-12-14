@@ -4,9 +4,10 @@ use std::thread;
 use anyhow::Context;
 
 use crate::app::effect::Effect;
-use crate::app::model::{AppStatus, Model, Overlay, StatusKey};
+use crate::app::model::{AppStatus, ConnectionState, Model, Overlay, StatusKey};
 use crate::app::msg::{ConfigEditResult, IpcError, Msg, RoutingEditResult};
 use crate::config::profile::{Config, ConfigFile};
+use crate::config::repair::{self, ConfigIssue};
 use crate::onboarding::{OnboardingProgress, OnboardingRecovery};
 use crate::support_prompt::SupportPromptState;
 
@@ -413,25 +414,79 @@ pub(super) fn add_region_modes(tx: &Sender<Msg>, region: crate::config::profile:
     });
 }
 
-pub(super) fn reload(tx: &Sender<Msg>) {
-    let tx = tx.clone();
-    thread::spawn(move || {
-        let mut result = crate::config::load_config()
-            .into_result()
-            .and_then(|c| c.validate().map(|_| c));
-        let routing = match &result {
-            Ok(config) => crate::config::load_routing(&config.settings.geo_routing, true),
-            Err(_) => crate::config::load_routing(&Default::default(), false),
-        }
-        .map_err(IpcError::from);
-        if let Ok(config) = &mut result {
-            config.settings.geo_routing.forget_legacy_regions();
-        }
-        let _ = tx.send(Msg::ConfigReloaded(Box::new(
-            result.map_err(IpcError::from),
-        )));
-        let _ = tx.send(Msg::RoutingReloaded(Box::new(routing)));
-    });
+pub(super) fn check_config(
+    model: &mut Model,
+    shared: &DaemonShared,
+    tx: &Sender<Msg>,
+    reload: bool,
+) -> bool {
+    let recovering = model.config_issue.is_some();
+    let apply = reload || recovering;
+    let load = if apply {
+        crate::config::load_config()
+    } else {
+        crate::config::load_config_read_only()
+    };
+    let routing = crate::config::load_routing(
+        &load.config.settings.geo_routing,
+        apply && load.settings_error.is_none(),
+    );
+    if let Some(issue) = repair::first_issue(&load, routing.as_ref().err()) {
+        model.profiles_persistence.blocked = load.profiles_error.is_some();
+        model.settings_persistence.blocked = load.settings_error.is_some();
+        model.routing_error = routing.as_ref().err().map(|error| format!("{error:#}"));
+        report_config_issue(model, shared, issue);
+        return false;
+    }
+    if !apply {
+        return true;
+    }
+    let mut config = load
+        .into_result()
+        .expect("successful configuration check has valid settings and profiles");
+    config.settings.geo_routing.forget_legacy_regions();
+    let mut routing = routing.expect("successful configuration check has valid routing");
+    if let Err(error) = crate::config::move_service_routes(&mut config, &mut routing) {
+        report_config_issue(
+            model,
+            shared,
+            ConfigIssue::service_routes_migration_failed(&error),
+        );
+        return false;
+    }
+    let effects = if recovering {
+        crate::app::update::handle_config_repaired(model, config, routing)
+    } else {
+        let mut effects =
+            crate::app::update::update(model, Msg::ConfigReloaded(Box::new(Ok(config))));
+        effects.extend(crate::app::update::update(
+            model,
+            Msg::RoutingReloaded(Box::new(Ok(routing))),
+        ));
+        effects
+    };
+    for effect in effects {
+        execute_daemon_effect(effect, tx, model, shared, false);
+    }
+    true
+}
+
+fn report_config_issue(model: &mut Model, shared: &DaemonShared, issue: ConfigIssue) {
+    if matches!(
+        model.connection,
+        ConnectionState::Connecting | ConnectionState::ConnectPending
+    ) {
+        super::connection::cancel_connection_for_config(model, shared);
+    }
+    let message = issue.blocked_message();
+    if model.config_issue.as_ref() != Some(&issue) {
+        crate::services::log_tailer::append_app_log(
+            "ERROR",
+            &format!("{message}\n{}", issue.details.message),
+        );
+    }
+    model.config_issue = Some(issue);
+    model.set_status(StatusKey::Config, AppStatus::Error(message));
 }
 
 #[cfg(test)]

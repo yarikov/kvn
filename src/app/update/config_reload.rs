@@ -31,6 +31,33 @@ pub(crate) fn handle_config_edit_saved(
     apply_config(model, Ok(config))
 }
 
+pub(crate) fn handle_config_repaired(
+    model: &mut Model,
+    mut config: crate::config::profile::Config,
+    routing: RoutingConfig,
+) -> Vec<Effect> {
+    let old_selectable = model.selectable_rule_sets();
+    config.settings.kill_switch = model.config.settings.kill_switch;
+    model.profiles_persistence = Default::default();
+    model.settings_persistence = Default::default();
+    model.config_issue = None;
+    model.routing_error = None;
+    model.replace_config_preserving_selection(config);
+    keep_declared_routing_drafts(model, &routing);
+    model.routing = routing;
+    let mut effects = vec![Effect::BroadcastState];
+    if model.selectable_rule_sets() != old_selectable {
+        effects.push(Effect::RefreshRuleSetStates);
+    }
+    push_status(
+        &mut effects,
+        model,
+        StatusKey::Config,
+        AppStatus::Info("Configuration repaired. Connecting is allowed again.".into()),
+    );
+    effects
+}
+
 fn apply_config(
     model: &mut Model,
     result: Result<crate::config::profile::Config, crate::app::msg::IpcError>,
@@ -152,18 +179,7 @@ pub(crate) fn handle_routing_reloaded(
             AppStatus::Info("Routing configuration loaded; connecting is allowed again".into()),
         );
     }
-    if let Some(draft) = &mut model.routing_settings_draft {
-        if draft
-            .mode
-            .as_deref()
-            .is_some_and(|mode| !routing.declares(mode))
-        {
-            draft.mode = None;
-        }
-        draft
-            .mode_rules
-            .retain(|mode, _| routing.mode(mode).is_some());
-    }
+    keep_declared_routing_drafts(model, &routing);
     let old_plan = RoutePlan::for_settings(&model.config.settings, &model.routing);
     let old_selectable = model.selectable_rule_sets();
     model.routing = routing;
@@ -187,6 +203,21 @@ pub(crate) fn handle_routing_reloaded(
             .push_back("Routing configuration changed — reconnecting".into());
     }
     effects
+}
+
+fn keep_declared_routing_drafts(model: &mut Model, routing: &RoutingConfig) {
+    if let Some(draft) = &mut model.routing_settings_draft {
+        if draft
+            .mode
+            .as_deref()
+            .is_some_and(|mode| !routing.declares(mode))
+        {
+            draft.mode = None;
+        }
+        draft
+            .mode_rules
+            .retain(|mode, _| routing.mode(mode).is_some());
+    }
 }
 
 pub(crate) fn handle_region_modes_saved(

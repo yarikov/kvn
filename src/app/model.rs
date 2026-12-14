@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::config::load_config;
 use crate::config::profile::ConfigFile;
 use crate::config::profile::{Config, Profile};
+use crate::config::repair::ConfigIssue;
 use crate::config::routing::{ModeRule, RoutingConfig};
 use crate::ui::styles::Theme;
 use jiff::Timestamp;
@@ -376,6 +377,7 @@ pub struct Model {
     pub config: Config,
     pub routing: RoutingConfig,
     pub routing_error: Option<String>,
+    pub config_issue: Option<ConfigIssue>,
     pub profiles_persistence: FilePersistence,
     pub settings_persistence: FilePersistence,
     pub support_prompt: crate::support_prompt::SupportPromptState,
@@ -605,49 +607,51 @@ impl Model {
     pub fn new() -> anyhow::Result<Self> {
         let mut startup_error: Option<String> = None;
         let load = load_config();
-        for file in [ConfigFile::Profiles, ConfigFile::Settings] {
-            if let Some(error) = load.error(file) {
-                note_startup_error(
-                    &mut startup_error,
-                    format!(
-                        "Configuration load failed: {} is invalid; using defaults: {error:#}",
-                        file.name()
-                    ),
-                );
-            }
-        }
         let profiles_persistence = FilePersistence::after_load(load.profiles_error.as_ref());
         let settings_persistence = FilePersistence::after_load(load.settings_error.as_ref());
+        let routing_load = crate::config::load_routing(
+            &load.config.settings.geo_routing,
+            !settings_persistence.blocked,
+        );
+        let mut config_issue =
+            crate::config::repair::first_issue(&load, routing_load.as_ref().err());
+        if let Some(issue) = &config_issue {
+            let file = issue.file.name();
+            let details = &issue.details.message;
+            let message = if issue.file == crate::config::repair::RepairFile::Routing {
+                format!(
+                    "Routing configuration load failed; connecting is blocked until {file} is fixed: {details}"
+                )
+            } else {
+                format!(
+                    "Configuration load failed: {file} is invalid; connecting is blocked: {details}"
+                )
+            };
+            note_startup_error(&mut startup_error, message);
+        }
+        let routing_error = routing_load
+            .as_ref()
+            .err()
+            .map(|error| format!("{error:#}"));
+        let mut routing =
+            routing_load.unwrap_or_else(|_| RoutingConfig::for_new_file(&Default::default()));
         let mut config = load.config;
         let predates_mode_selection = config.settings.geo_routing.predates_mode_selection();
-        let mut routing_error = None;
-        let mut routing = match crate::config::load_routing(
-            &config.settings.geo_routing,
-            !settings_persistence.blocked,
-        ) {
-            Ok(routing) => routing,
-            Err(e) => {
-                note_startup_error(
-                    &mut startup_error,
-                    format!(
-                        "Routing configuration load failed; connecting is blocked until routing.json is fixed (Space r e): {e:#}"
-                    ),
-                );
-                routing_error = Some(format!("{e:#}"));
-                RoutingConfig::for_new_file(&Default::default())
-            }
-        };
         config.settings.geo_routing.forget_legacy_regions();
-        if routing_error.is_none() && !settings_persistence.blocked {
+        if config_issue.is_none() {
             match crate::config::move_service_routes(&mut config, &mut routing) {
                 Ok(true) => {
                     tracing::info!("Moved the Steam and Telegram overrides into routing.json rules")
                 }
                 Ok(false) => {}
-                Err(e) => note_startup_error(
-                    &mut startup_error,
-                    format!("Steam and Telegram overrides were not moved to routing.json: {e:#}"),
-                ),
+                Err(error) => {
+                    let issue = ConfigIssue::service_routes_migration_failed(&error);
+                    note_startup_error(
+                        &mut startup_error,
+                        format!("{}: {}", issue.blocked_message(), issue.details.message),
+                    );
+                    config_issue = Some(issue);
+                }
             }
         }
         let default_selected = 0;
@@ -677,7 +681,7 @@ impl Model {
         let support_prompt = crate::support_prompt::load_for_daemon(onboarding.state.completed_at);
         let (mut connection, selected, status) =
             Self::resolve_startup_state(&config, default_selected);
-        if stale_cleanup_failed || routing_error.is_some() {
+        if stale_cleanup_failed || config_issue.is_some() {
             connection = ConnectionState::Idle;
         }
         let connecting_profile_id = (connection == ConnectionState::Connecting)
@@ -698,6 +702,7 @@ impl Model {
             config,
             routing,
             routing_error,
+            config_issue,
             profiles_persistence,
             settings_persistence,
             support_prompt,
@@ -772,6 +777,7 @@ impl Model {
             config,
             routing: RoutingConfig::default(),
             routing_error: None,
+            config_issue: None,
             profiles_persistence: FilePersistence::default(),
             settings_persistence: FilePersistence::default(),
             support_prompt: crate::support_prompt::SupportPromptState::default(),
@@ -1136,6 +1142,7 @@ impl Model {
             config,
             routing: RoutingConfig::default(),
             routing_error: None,
+            config_issue: None,
             profiles_persistence: FilePersistence::default(),
             settings_persistence: FilePersistence::default(),
             support_prompt: crate::support_prompt::SupportPromptState::default(),

@@ -22,7 +22,10 @@ use crate::services::LogTailer;
 use crate::ui::layout::{LogNavigation, LogSelection};
 use crate::ui::styles::Theme;
 
-use super::{TuiExit, apply_snapshot, apply_terminal_colors, input, snapshot_is_compatible};
+use super::editor::retry::RetryPrompt;
+use super::{
+    TuiExit, apply_snapshot, apply_terminal_colors, check_config, input, snapshot_is_compatible,
+};
 use key::GoFirstSequence;
 use pointer::{ClickTracker, PointerShape, update_pointer_shape};
 use toast::{ToastKey, ToastState};
@@ -60,6 +63,9 @@ pub(super) struct ClientLoop<'a> {
     pending_error_status_clear: Option<u64>,
     unreported_error: Option<String>,
     needs_redraw: bool,
+    config_prompt: Option<RetryPrompt>,
+    config_repair_failure: Option<String>,
+    exit_on_next_cancel: bool,
 }
 
 impl<'a> ClientLoop<'a> {
@@ -73,6 +79,7 @@ impl<'a> ClientLoop<'a> {
     ) -> Result<Self> {
         let pane_focus = model.main_pane_focus;
         let toast = ToastState::new(model.status_revision);
+        let config_prompt = model.config_issue.as_ref().map(|_| RetryPrompt::default());
         let mut state = Self {
             terminal,
             model,
@@ -96,6 +103,9 @@ impl<'a> ClientLoop<'a> {
             pending_error_status_clear: None,
             unreported_error: None,
             needs_redraw: false,
+            config_prompt,
+            config_repair_failure: None,
+            exit_on_next_cancel: false,
         };
         state
             .toast
@@ -124,8 +134,8 @@ impl<'a> ClientLoop<'a> {
     fn dispatch(&mut self, msg: Msg) -> Result<Flow> {
         self.needs_redraw = false;
         let flow = match msg {
-            Msg::Mouse(mouse) => mouse::handle(self, mouse)?,
-            Msg::Paste(text) => self.paste(text)?,
+            Msg::Mouse(mouse) if self.config_prompt.is_none() => mouse::handle(self, mouse)?,
+            Msg::Paste(text) if self.config_prompt.is_none() => self.paste(text)?,
             Msg::Key(key) => {
                 self.scroll_queue.cancel();
                 key::handle(self, key)?
@@ -170,6 +180,13 @@ impl<'a> ClientLoop<'a> {
             Instant::now(),
         );
         let old_context = crate::app::scroll::context(self.model.overlay);
+        if self.model.config_issue != snapshot.config_issue {
+            self.config_prompt = snapshot
+                .config_issue
+                .as_ref()
+                .map(|_| RetryPrompt::default());
+            self.config_repair_failure = None;
+        }
         let response_to = snapshot.response_to;
         let scroll_result = snapshot.scroll_result;
         apply_snapshot(self.model, snapshot);
@@ -286,6 +303,24 @@ impl<'a> ClientLoop<'a> {
     }
 
     fn draw(&mut self) -> Result<()> {
+        if let Some(prompt) = &mut self.config_prompt
+            && let Some(issue) = &self.model.config_issue
+        {
+            let mut message = format!("{}\n\n{}", issue.blocked_message(), issue.details.message);
+            if let Some(failure) = &self.config_repair_failure {
+                message.push_str("\n\n");
+                message.push_str(failure);
+            }
+            let action = if issue.retry_migration {
+                "retry migration"
+            } else {
+                "edit file"
+            };
+            let icon_set = self.model.icon_set();
+            self.terminal
+                .draw(|frame| prompt.draw(frame, &message, action, icon_set))?;
+            return Ok(());
+        }
         let area = self.terminal_area()?;
         crate::ui::layout::sync_sources_scroll(self.model, area);
         crate::ui::layout::sync_overlay_scroll(self.model, area);
@@ -385,7 +420,7 @@ fn reattach(tx: Sender<Msg>) -> Result<Reattached> {
     if !snapshot_is_compatible(&value) {
         return Ok(Reattached::OtherVersion(client.daemon_executable()?));
     }
-    let snapshot = serde_json::from_value(value)?;
+    let snapshot = check_config(&mut client)?;
     client.spawn_reader(tx)?;
     Ok(Reattached::Attached(client, Box::new(snapshot)))
 }

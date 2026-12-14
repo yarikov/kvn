@@ -9,6 +9,7 @@ use crossterm::terminal::{
 
 use crate::app::model::{AppStatus, Model, RoutingRulesEdit};
 use crate::config::profile::ConfigFile;
+use crate::config::repair::RepairFile;
 use crate::config::routing::RoutingConfig;
 use crate::tui_client::{OSC_POINTER_DEFAULT, editor, input};
 
@@ -17,6 +18,7 @@ use super::super::pointer::PointerShape;
 use super::super::toast::ToastKey;
 
 pub(super) enum EditedFile {
+    Repair(RepairFile),
     Profiles,
     Settings {
         pointer: Option<&'static str>,
@@ -32,6 +34,7 @@ pub(super) enum EditedFile {
 impl EditedFile {
     fn label(&self) -> &'static str {
         match self {
+            Self::Repair(file) => file.name(),
             Self::Profiles => "Configuration",
             Self::Settings { .. } => "Settings",
             Self::Routing | Self::RoutingRulesConflict { .. } => "Routing configuration",
@@ -46,13 +49,15 @@ pub(super) fn open(state: &mut ClientLoop, file: EditedFile) -> Result<bool> {
         anyhow::bail!("Timed out while pausing terminal input for external editor");
     }
     let label = file.label();
+    let repairing = matches!(file, EditedFile::Repair(_));
+    let icon_set = state.model.icon_set();
     let (result, restored) = match editor::prepared_editor() {
         Ok(command) if command.is_graphical() => {
-            let mut editor = editor::ExternalEditor::new(command, Some(state.terminal));
+            let mut editor = editor::ExternalEditor::new(command, Some(state.terminal), icon_set);
             (edit_file(state.model, file, &mut editor), Ok(()))
         }
         Ok(command) => {
-            let mut editor = editor::ExternalEditor::new(command, None);
+            let mut editor = editor::ExternalEditor::new(command, None, icon_set);
             let result =
                 leave_terminal(state).and_then(|()| edit_file(state.model, file, &mut editor));
             (result, restore_terminal(state))
@@ -62,7 +67,16 @@ pub(super) fn open(state: &mut ClientLoop, file: EditedFile) -> Result<bool> {
     input::discard_pending_input();
     state.event_reader_control.resume();
     let saved = matches!(result, Ok(editor::EditorOutcome::Saved));
+    if matches!(result, Ok(editor::EditorOutcome::Cancelled { .. })) {
+        state.exit_on_next_cancel = true;
+        if repairing {
+            state.config_prompt = None;
+        }
+    }
     let status = editor_status(label, result);
+    if repairing && let Some(AppStatus::Error(message)) = &status {
+        state.config_repair_failure = Some(message.clone());
+    }
     let reported = if let Some(AppStatus::Error(message)) = &status {
         state.report_error(message.clone())
     } else {
@@ -86,6 +100,7 @@ fn edit_file(
     editor: &mut editor::ExternalEditor<'_>,
 ) -> Result<editor::EditorOutcome> {
     match file {
+        EditedFile::Repair(file) => editor::open_repair_editor(file, editor),
         EditedFile::Profiles => {
             let target = model
                 .selected_row()

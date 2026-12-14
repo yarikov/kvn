@@ -14,6 +14,7 @@ pub(super) enum EditReply {
         result: ConfigEditResult<Config>,
     },
     Routing(RoutingEditResult),
+    Repair(Result<(), String>),
 }
 
 pub(super) fn execute_daemon_effect(
@@ -28,7 +29,11 @@ pub(super) fn execute_daemon_effect(
             profile,
             settings,
             attempt_id,
-        } => connection::connect(tx, model, shared, profile, settings, attempt_id),
+        } => {
+            if config_io::check_config(model, shared, tx, false) {
+                connection::connect(tx, model, shared, profile, settings, attempt_id);
+            }
+        }
         Effect::Disconnect => connection::disconnect(model, shared),
         Effect::ApplyKillSwitch { enabled } => connection::apply_kill_switch(tx, enabled),
         Effect::CheckAutoConnectPolkit => connection::check_auto_connect_polkit(tx),
@@ -77,7 +82,30 @@ pub(super) fn execute_daemon_effect(
                 tx, model, shared, base, edited,
             )));
         }
-        Effect::ReloadConfig => config_io::reload(tx),
+        Effect::ReloadConfig => {
+            config_io::check_config(model, shared, tx, true);
+        }
+        Effect::CheckConfig => {
+            config_io::check_config(model, shared, tx, false);
+        }
+        Effect::RepairConfig {
+            file,
+            original,
+            edited,
+        } => {
+            let result = if model
+                .config_issue
+                .as_ref()
+                .is_some_and(|issue| issue.file == file && !issue.retry_migration)
+            {
+                crate::config::repair::save(file, &original, &edited)
+                    .map_err(|error| format!("{error:#}"))
+            } else {
+                Err("The configuration changed. Open the current issue again.".into())
+            };
+            config_io::check_config(model, shared, tx, false);
+            return Some(EditReply::Repair(result));
+        }
         Effect::AddRegionModes { region } => config_io::add_region_modes(tx, region),
         Effect::UpdateSubscription { id } => subscription::fetch(tx, model, id),
         Effect::FetchTrafficStats {

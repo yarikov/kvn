@@ -740,6 +740,8 @@ pub(crate) fn update_routing_at(
 ) -> Result<RoutingConfig> {
     let (contents, mut config) = read_routing(path)?;
     if change(&mut config) {
+        into_result(config.diagnostics())
+            .with_context(|| format!("Refusing to update {path:?}"))?;
         let json = serde_json::to_string_pretty(&config)?;
         crate::atomic_write::write_if_unchanged(path, json.as_bytes(), Some(contents.as_bytes()))
             .with_context(|| format!("Failed to update {path:?}"))?;

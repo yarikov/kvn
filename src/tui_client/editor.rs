@@ -16,15 +16,19 @@ use crate::app::model::SourceRow;
 use crate::app::msg::{ConfigEditResult, IpcCommand, StateSnapshot};
 use crate::config::json_pointer::JsonIndex;
 use crate::config::profile::{
-    CURRENT_SCHEMA_VERSION, Config, ConfigDiagnostic, ConfigFile, ProfilesDocument,
+    CURRENT_SCHEMA_VERSION, Config, ConfigDiagnostic, ConfigFile, IconSet, ProfilesDocument,
     SETTINGS_SCHEMA_VERSION, SettingsDocument, profiles_json_schema, profiles_schema_diagnostics,
     settings_json_schema, settings_schema_diagnostics,
 };
 
-mod retry;
+mod repair;
+pub(super) mod retry;
 mod routing;
 
+use crate::config::repair::{EditIssue, diagnostics_issue, error_issue};
+
 use super::input;
+pub(super) use repair::open_repair_editor;
 pub use routing::{open_routing_editor, resolve_routing_rules_conflict, submit_routing_rules};
 
 const OMARCHY_LAUNCHER: &str = "omarchy-launch-editor";
@@ -153,14 +157,20 @@ impl EditorCommand {
 pub(super) struct ExternalEditor<'a> {
     command: EditorCommand,
     terminal: Option<&'a mut Terminal<CrosstermBackend<io::Stdout>>>,
+    icon_set: IconSet,
 }
 
 impl<'a> ExternalEditor<'a> {
     pub(super) fn new(
         command: EditorCommand,
         terminal: Option<&'a mut Terminal<CrosstermBackend<io::Stdout>>>,
+        icon_set: IconSet,
     ) -> Self {
-        Self { command, terminal }
+        Self {
+            command,
+            terminal,
+            icon_set,
+        }
     }
 
     fn run(&mut self, path: &Path, line: Option<usize>) -> Result<()> {
@@ -187,8 +197,8 @@ impl<'a> ExternalEditor<'a> {
 
     fn retry(&mut self, message: &str) -> Result<bool> {
         match self.terminal.as_deref_mut() {
-            Some(terminal) => retry::read_retry_prompt(terminal, message),
-            None => retry::retry_edit(message),
+            Some(terminal) => retry::read_retry_prompt(terminal, message, self.icon_set),
+            None => retry::retry_edit(message, self.icon_set),
         }
     }
 }
@@ -559,11 +569,18 @@ fn edit_until_saved<S: EditSession>(
 ) -> Result<EditorOutcome> {
     loop {
         editor.run(path, line)?;
-        let contents = fs::read_to_string(path).context("Failed to read editor snapshot")?;
-        if contents.as_bytes() == opened {
+        let bytes = fs::read(path).context("Failed to read editor snapshot")?;
+        if bytes == opened {
             return Ok(EditorOutcome::Unchanged);
         }
-        let edited = match session.check(&contents, path) {
+        let checked = std::str::from_utf8(&bytes)
+            .map_err(|error| {
+                error_issue(
+                    &anyhow::Error::new(error).context("The configuration must be valid UTF-8"),
+                )
+            })
+            .and_then(|contents| session.check(contents, path));
+        let edited = match checked {
             Ok(edited) => edited,
             Err(issue) => {
                 line = issue.line;
@@ -613,12 +630,6 @@ fn conflict_document<D: ConfigDocument>(
     )
 }
 
-#[derive(Debug)]
-struct EditIssue {
-    message: String,
-    line: Option<usize>,
-}
-
 fn unresolved_conflicts(contents: &str) -> Result<(), EditIssue> {
     match crate::config::merge::resolution::first_marker_line(contents) {
         Some(line) => Err(EditIssue {
@@ -662,7 +673,7 @@ fn check_edit<D: ConfigDocument>(contents: &str, context: &Config) -> Result<D, 
     }
     let mut edited: D = match serde_json::from_str(contents) {
         Ok(edited) => edited,
-        Err(error) if diagnostics.is_empty() => return Err(load_issue(error.into())),
+        Err(error) if diagnostics.is_empty() => return Err(error_issue(&error.into())),
         Err(_) => return Err(diagnostics_issue(contents, diagnostics)),
     };
     edited.set_json_schema(None);
@@ -676,41 +687,6 @@ fn check_edit<D: ConfigDocument>(contents: &str, context: &Config) -> Result<D, 
 
 fn has_schema_version<D: ConfigDocument>(document: &serde_json::Value) -> bool {
     document.get("schema_version") == Some(&D::SCHEMA_VERSION.into())
-}
-
-fn load_issue(error: anyhow::Error) -> EditIssue {
-    EditIssue {
-        line: error.chain().find_map(|cause| {
-            cause
-                .downcast_ref::<serde_json::Error>()
-                .map(|error| error.line().max(1))
-        }),
-        message: format!("{error:#}"),
-    }
-}
-
-fn diagnostics_issue(contents: &str, diagnostics: Vec<ConfigDiagnostic>) -> EditIssue {
-    let index = JsonIndex::new(contents);
-    let mut located: Vec<_> = diagnostics
-        .into_iter()
-        .map(|diagnostic| (index.nearest_line(&diagnostic.pointer), diagnostic.message))
-        .collect();
-    located.sort_by_key(|(line, _)| line.unwrap_or(usize::MAX));
-    let count = match located.len() {
-        1 => "1 problem".to_string(),
-        count => format!("{count} problems"),
-    };
-    let problems: Vec<_> = located
-        .iter()
-        .map(|(line, message)| match line {
-            Some(line) => format!("• line {line}: {message}"),
-            None => format!("• {message}"),
-        })
-        .collect();
-    EditIssue {
-        line: located.first().and_then(|(line, _)| *line),
-        message: format!("The configuration has {count}:\n\n{}", problems.join("\n")),
-    }
 }
 
 fn submit_edit<D: ConfigDocument>(base: &D, edited: &D) -> Result<ConfigEditResult<D>> {
@@ -906,7 +882,7 @@ mod tests {
     }
 
     fn open_test_profiles_editor() -> Result<EditorOutcome> {
-        let mut editor = ExternalEditor::new(prepared_editor()?, None);
+        let mut editor = ExternalEditor::new(prepared_editor()?, None, IconSet::Unicode);
         open_config_editor(ConfigFile::Profiles, None, Config::default(), &mut editor)
     }
 
@@ -1395,7 +1371,7 @@ mod tests {
         .unwrap();
         fs::set_permissions(&plain, fs::Permissions::from_mode(0o700)).unwrap();
         let command = editor(plain.to_str().unwrap(), &[]);
-        let mut editor = ExternalEditor::new(command, None);
+        let mut editor = ExternalEditor::new(command, None, IconSet::Unicode);
         editor.run(&dir.path().join("profiles.json"), None).unwrap();
     }
 

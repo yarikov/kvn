@@ -54,6 +54,12 @@ pub enum Effect {
         message: String,
     },
     ReloadConfig,
+    CheckConfig,
+    RepairConfig {
+        file: crate::config::repair::RepairFile,
+        original: Vec<u8>,
+        edited: String,
+    },
     AddRegionModes {
         region: crate::config::profile::GeoRegion,
     },

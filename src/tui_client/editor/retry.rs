@@ -12,9 +12,10 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 
+use crate::config::profile::IconSet;
 use crate::tui_client::input::{self, InputEvent, PausedInputReader};
 
-pub(super) fn retry_edit(message: &str) -> Result<bool> {
+pub(super) fn retry_edit(message: &str, icon_set: IconSet) -> Result<bool> {
     let mut output = io::stdout().lock();
     enable_raw_mode().context("Failed to enable retry prompt input")?;
     let mut keyboard_enabled = false;
@@ -25,7 +26,7 @@ pub(super) fn retry_edit(message: &str) -> Result<bool> {
         input::enable_bracketed_paste(&mut output)?;
         let mut terminal = Terminal::new(CrosstermBackend::new(&mut output))?;
         terminal.clear()?;
-        read_retry_prompt(&mut terminal, message)
+        read_retry_prompt(&mut terminal, message, icon_set)
     })();
     let mut failures = Vec::new();
     let mut record = |result: io::Result<()>| {
@@ -49,16 +50,21 @@ pub(super) fn retry_edit(message: &str) -> Result<bool> {
 pub(super) fn read_retry_prompt(
     terminal: &mut Terminal<impl Backend<Error = io::Error>>,
     message: &str,
+    icon_set: IconSet,
 ) -> Result<bool> {
     input::discard_pending_input();
     let mut reader = PausedInputReader::new()?;
     let mut prompt = RetryPrompt::default();
     loop {
-        terminal.draw(|frame| prompt.draw(frame, message))?;
+        terminal.draw(|frame| prompt.draw(frame, message, "edit file", icon_set))?;
         let Some(events) = reader.read_events()? else {
             return Ok(false);
         };
-        if let Some(answer) = events.iter().find_map(|event| prompt.handle(event)) {
+        if let Some(answer) = events.iter().find_map(|event| match prompt.handle(event)? {
+            PromptAction::Continue => Some(true),
+            PromptAction::Cancel => Some(false),
+            PromptAction::Back => None,
+        }) {
             return Ok(answer);
         }
     }
@@ -79,13 +85,20 @@ fn finish_prompt(result: Result<bool>, failures: Vec<String>) -> Result<bool> {
 }
 
 #[derive(Default)]
-struct RetryPrompt {
+pub(in crate::tui_client) struct RetryPrompt {
     scroll: u16,
     scroll_limit: u16,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::tui_client) enum PromptAction {
+    Continue,
+    Cancel,
+    Back,
+}
+
 impl RetryPrompt {
-    fn handle(&mut self, event: &InputEvent) -> Option<bool> {
+    pub(in crate::tui_client) fn handle(&mut self, event: &InputEvent) -> Option<PromptAction> {
         let InputEvent::Key(key) = event else {
             return None;
         };
@@ -95,8 +108,9 @@ impl RetryPrompt {
         match key.code {
             KeyCode::Char('G') => self.scroll = self.scroll_limit,
             _ if !key.modifiers.is_empty() => return None,
-            KeyCode::Enter => return Some(true),
-            KeyCode::Char('q') | KeyCode::Esc => return Some(false),
+            KeyCode::Enter => return Some(PromptAction::Continue),
+            KeyCode::Char('q') | KeyCode::Esc => return Some(PromptAction::Cancel),
+            KeyCode::Backspace => return Some(PromptAction::Back),
             KeyCode::Char('j') | KeyCode::Down => {
                 self.scroll = self.scroll.saturating_add(1).min(self.scroll_limit);
             }
@@ -107,7 +121,13 @@ impl RetryPrompt {
         None
     }
 
-    fn draw(&mut self, frame: &mut Frame, message: &str) {
+    pub(in crate::tui_client) fn draw(
+        &mut self,
+        frame: &mut Frame,
+        message: &str,
+        action: &str,
+        icon_set: IconSet,
+    ) {
         let [body, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(2)])
             .margin(1)
             .areas(frame.area());
@@ -120,9 +140,10 @@ impl RetryPrompt {
         .unwrap_or(u16::MAX);
         self.scroll = self.scroll.min(self.scroll_limit);
         frame.render_widget(paragraph.scroll((self.scroll, 0)), body);
-        let mut hint = "Enter — Continue editing · q/Esc — Cancel".to_string();
+        let icons = crate::ui::icons::icons(icon_set);
+        let mut hint = format!("{} {action} · q/{} cancel", icons.enter, icons.esc);
         if self.scroll_limit > 0 {
-            hint.push_str("\nj/k ↑/↓ — Scroll · g/G — Start/End");
+            hint.push_str("\nj/k ↑/↓ scroll · g/G start/end");
         }
         frame.render_widget(Paragraph::new(hint).wrap(Wrap { trim: false }), footer);
     }
@@ -139,9 +160,10 @@ mod tests {
     #[test]
     fn retry_keys_act_without_confirmation() {
         for (code, expected) in [
-            (KeyCode::Enter, Some(true)),
-            (KeyCode::Char('q'), Some(false)),
-            (KeyCode::Esc, Some(false)),
+            (KeyCode::Enter, Some(PromptAction::Continue)),
+            (KeyCode::Char('q'), Some(PromptAction::Cancel)),
+            (KeyCode::Esc, Some(PromptAction::Cancel)),
+            (KeyCode::Backspace, Some(PromptAction::Back)),
             (KeyCode::Char('y'), None),
             (KeyCode::Char('n'), None),
             (KeyCode::Char('Q'), None),
@@ -156,7 +178,12 @@ mod tests {
 
     #[test]
     fn retry_ignores_modified_keys_releases_repeats_paste_and_mouse() {
-        for code in [KeyCode::Enter, KeyCode::Char('q'), KeyCode::Esc] {
+        for code in [
+            KeyCode::Enter,
+            KeyCode::Char('q'),
+            KeyCode::Esc,
+            KeyCode::Backspace,
+        ] {
             for kind in [KeyEventKind::Release, KeyEventKind::Repeat] {
                 assert_eq!(
                     RetryPrompt::default().handle(&InputEvent::Key(KeyEvent::new_with_kind(
@@ -240,10 +267,14 @@ mod tests {
         );
         let mut terminal = Terminal::new(TestBackend::new(64, 12)).unwrap();
         let mut prompt = RetryPrompt::default();
-        terminal.draw(|frame| prompt.draw(frame, &message)).unwrap();
+        terminal
+            .draw(|frame| prompt.draw(frame, &message, "edit file", IconSet::Unicode))
+            .unwrap();
         let top = buffer_to_styled_string(terminal.backend().buffer());
         prompt.handle(&InputEvent::Key(KeyEvent::from(KeyCode::Char('G'))));
-        terminal.draw(|frame| prompt.draw(frame, &message)).unwrap();
+        terminal
+            .draw(|frame| prompt.draw(frame, &message, "edit file", IconSet::Unicode))
+            .unwrap();
         let bottom = buffer_to_styled_string(terminal.backend().buffer());
         insta::assert_snapshot!(format!("TOP\n{top}\nBOTTOM\n{bottom}"));
     }
@@ -254,9 +285,12 @@ mod tests {
             Terminal::new(TestBackend::new(APP_WINDOW_COLS, APP_WINDOW_ROWS)).unwrap();
         terminal
             .draw(|frame| {
-                RetryPrompt::default().draw(frame,
-            "Conflicts at settings.theme. Keep the desired values and remove the conflict markers."
-        )
+                RetryPrompt::default().draw(
+                    frame,
+                    "Conflicts at settings.theme. Keep the desired values and remove the conflict markers.",
+                    "edit file",
+                    IconSet::Nerd,
+                )
             })
             .unwrap();
         insta::assert_snapshot!(buffer_to_styled_string(terminal.backend().buffer()));

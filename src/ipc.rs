@@ -470,6 +470,8 @@ mod tests {
             profiles_edit_result: None,
             settings_edit_result: None,
             routing_edit_result: None,
+            config_issue: None,
+            config_repair_error: None,
             scroll_result: None,
             connection: ConnectionState::Idle,
             status: "ok".into(),

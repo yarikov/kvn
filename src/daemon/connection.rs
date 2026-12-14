@@ -210,6 +210,18 @@ fn sleep_unless_cancelled(duration: Duration, cancelled: &dyn Fn() -> bool) -> b
     true
 }
 
+pub(super) fn cancel_connection_for_config(model: &mut Model, shared: &DaemonShared) {
+    if model.connection == ConnectionState::Connecting
+        && model.active_profile_id.is_some()
+        && lock_process_slot(&shared.process_slot).handle.is_some()
+    {
+        model.connection = ConnectionState::Connected;
+        model.connecting_profile_id = None;
+    } else {
+        disconnect(model, shared);
+    }
+}
+
 pub(super) fn disconnect(model: &mut Model, shared: &DaemonShared) {
     model.connect_attempt_id = model.connect_attempt_id.wrapping_add(1);
     let retired = {

@@ -274,7 +274,7 @@ Background work is executed in dedicated threads spawned by the **daemon** (`dae
 - **Suspend watcher** — `services/suspend.rs` runs a blocking zbus listener that sends `Msg::SystemResumed`; the daemon auto-reconnects on resume even when no TUI is attached.
 - **IPC server** — `ipc.rs` accepts Unix socket connections from clients, parses NDJSON commands, and forwards them into the daemon's mpsc channel as `Msg::IpcCommand`, or as `Msg::IpcRequest` when the command carries a request id for a correlated reply.
 - **Signal handler** — turns `SIGTERM` / `SIGINT` into `Quit`, so the daemon cleans up sing-box and the socket.
-- **Effects** — slow effects run on a short-lived thread that sends its result back through the daemon's channel: `Connect`, the rule-set effects (`DownloadRuleSets`, `RefreshRuleSetStates`), `UpdateSubscription`, `TestProfile`, `FetchTrafficStats`, `ApplyKillSwitch`, `CheckAutoConnectPolkit`, `CheckIntegrationSetup`, `ReloadConfig`, and `AddRegionModes`.
+- **Effects** — slow effects run on a short-lived thread that sends its result back through the daemon's channel: `Connect`, the rule-set effects (`DownloadRuleSets`, `RefreshRuleSetStates`), `UpdateSubscription`, `TestProfile`, `FetchTrafficStats`, `ApplyKillSwitch`, `CheckAutoConnectPolkit`, `CheckIntegrationSetup`, and `AddRegionModes`.
 - **App log** — app status messages are appended to the app log with an `[app]` prefix (`Effect::AppendAppLog`), next to the sing-box log, so both are visible in the TUI log panel.
 - **State I/O** — `services/waybar.rs` writes `state.json` on connect/disconnect for waybar integration.
 

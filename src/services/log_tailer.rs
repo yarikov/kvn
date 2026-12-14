@@ -1,4 +1,4 @@
-use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+use jiff::{Timestamp, ZonedDateTime};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -58,6 +58,7 @@ pub fn append_app_log(level: &str, message: &str) {
     let now = ZonedDateTime::now();
     let path = crate::paths::app_log_path();
     if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(&path) {
+        let message = message.replace(['\n', '\r'], " ");
         let _ = writeln!(
             file,
             "{} {} {}",
@@ -108,11 +109,12 @@ impl LogTailer {
 
             if file.seek(SeekFrom::Start(*pos)).is_ok() {
                 let mut reader = BufReader::new(file);
+                let mut timestamp = None;
                 for line in reader.by_ref().lines().map_while(Result::ok) {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    entries.push(format_entry(&line, tag));
+                    entries.push(format_entry(&line, tag, &mut timestamp));
                 }
                 if let Ok(new_pos) = reader.stream_position() {
                     *pos = new_pos;
@@ -145,11 +147,12 @@ impl LogTailer {
                 0
             };
 
+            let mut timestamp = None;
             for line in read_last_lines(&mut file, start, file_len, max_lines) {
                 if line.trim().is_empty() {
                     continue;
                 }
-                entries.push(format_entry(&line, tag));
+                entries.push(format_entry(&line, tag, &mut timestamp));
             }
             *pos = file_len;
         }
@@ -164,23 +167,25 @@ impl LogTailer {
     }
 }
 
-fn format_entry(line: &str, tag: &str) -> (Timestamp, String) {
-    let parsed = parse_timestamp(line);
-    let formatted = if let Some((dt, prefix_len)) = &parsed {
-        let remainder = line.get(*prefix_len..).unwrap_or_default();
-        format!("{} {}{}", tag, dt.strftime("%H:%M:%S"), remainder)
-    } else {
-        format!("{} {}", tag, line)
-    };
-    let sort_key = parsed.map_or_else(
-        || {
-            TimeZone::UTC
-                .to_timestamp(ZonedDateTime::now().datetime())
-                .unwrap()
-        },
-        |(dt, _)| dt.timestamp(),
-    );
-    (sort_key, formatted)
+fn format_entry(
+    line: &str,
+    tag: &str,
+    previous_timestamp: &mut Option<ZonedDateTime>,
+) -> (Timestamp, String) {
+    if let Some((time, prefix_len)) = parse_timestamp(line) {
+        let remainder = line.get(prefix_len..).unwrap_or_default();
+        let entry = format!("{tag} {}{remainder}", time.strftime("%H:%M:%S"));
+        let timestamp = time.timestamp();
+        *previous_timestamp = Some(time);
+        return (timestamp, entry);
+    }
+    if let Some(time) = previous_timestamp {
+        return (
+            time.timestamp(),
+            format!("{tag} {} {line}", time.strftime("%H:%M:%S")),
+        );
+    }
+    (Timestamp::MIN, format!("{tag} {line}"))
 }
 
 fn read_last_lines(file: &mut File, start: u64, end: u64, limit: usize) -> Vec<String> {
@@ -230,6 +235,28 @@ fn parse_timestamp(line: &str) -> Option<(ZonedDateTime, usize)> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn app_log_writes_multiline_diagnostics_as_one_record() {
+        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _config_home = crate::test_helpers::EnvVarGuard::set("XDG_CONFIG_HOME", dir.path());
+        crate::paths::ensure_config_dirs().unwrap();
+        let path = crate::paths::app_log_path();
+
+        append_app_log(
+            "ERROR",
+            "Connection blocked: settings.json is invalid\nexpected comma",
+        );
+
+        let raw = std::fs::read_to_string(path).unwrap();
+        let record = raw.lines().next().unwrap();
+        assert_eq!(raw.lines().count(), 1);
+        assert!(parse_timestamp(record).is_some());
+        assert!(
+            record.ends_with("ERROR Connection blocked: settings.json is invalid expected comma")
+        );
+    }
 
     #[test]
     fn prune_keeps_last_physical_lines_verbatim() {
@@ -440,6 +467,24 @@ mod tests {
             tailer.load_history(&[u64::MAX], 1000),
             vec!["[app] 00:00:01 INFO new session"]
         );
+    }
+
+    #[test]
+    fn history_keeps_old_config_error_details_before_the_repair() {
+        let mut app = tempfile::NamedTempFile::new().unwrap();
+        writeln!(app, "+0000 2024-01-01 00:00:01 ERROR Connection blocked").unwrap();
+        writeln!(app, "expected `,` or `}}` at line 12 column 22").unwrap();
+        writeln!(app, "+0000 2024-01-01 00:00:02 INFO Configuration repaired").unwrap();
+        app.flush().unwrap();
+        let mut tailer = LogTailer::new(vec![(app.path().to_path_buf(), "[app]")]);
+        let entries = [
+            "[app] 00:00:01 ERROR Connection blocked",
+            "[app] 00:00:01 expected `,` or `}` at line 12 column 22",
+            "[app] 00:00:02 INFO Configuration repaired",
+        ];
+
+        assert_eq!(tailer.load_history(&[0], 3), entries);
+        assert_eq!(tailer.load_history(&[0], 3), entries);
     }
 
     #[test]

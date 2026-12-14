@@ -269,6 +269,9 @@ pub(in crate::app::update) fn queue_connect(
     profile_id: Uuid,
     effects: &mut Vec<Effect>,
 ) -> bool {
+    if report_config_block(model, effects) {
+        return false;
+    }
     if !model
         .config
         .profiles
@@ -291,6 +294,23 @@ pub(in crate::app::update) fn queue_connect(
     model.connecting_profile_id = Some(profile_id);
     model.connect_attempt_id = model.connect_attempt_id.wrapping_add(1);
     model.connection = ConnectionState::Connecting;
+    true
+}
+
+pub(in crate::app::update) fn report_config_block(
+    model: &mut Model,
+    effects: &mut Vec<Effect>,
+) -> bool {
+    let Some(issue) = &model.config_issue else {
+        return false;
+    };
+    let message = issue.blocked_message();
+    push_status(
+        effects,
+        model,
+        StatusKey::Connection,
+        AppStatus::Error(message),
+    );
     true
 }
 

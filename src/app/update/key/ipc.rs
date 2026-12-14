@@ -92,6 +92,18 @@ pub(in crate::app::update) fn handle_ipc_command(
         IpcCommand::Paste { text } => handle_clipboard_text(model, &text),
         IpcCommand::Copied { target } => handle_copied_status(model, target),
         IpcCommand::ReloadConfig => vec![Effect::ReloadConfig],
+        IpcCommand::CheckConfig => vec![Effect::CheckConfig],
+        IpcCommand::RepairConfig {
+            file,
+            original,
+            edited,
+        } => {
+            vec![Effect::RepairConfig {
+                file,
+                original,
+                edited,
+            }]
+        }
         IpcCommand::ApplyEditedProfiles { base, edited } => {
             let base = model.config.with_profiles(*base);
             let edited = model.config.with_profiles(*edited);

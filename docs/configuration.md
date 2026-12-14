@@ -29,7 +29,7 @@ current problems, replacing any previous error. A JSON syntax error is reported
 alone; every other problem — a missing field, a wrong type, an unknown key, an
 invalid value — is listed with its line number, in file order.
 Press Enter to reopen the same file at the first reported line, or press `q`
-or Esc to cancel immediately, without Enter. Scroll long
+or Esc to cancel editing. Press `q` or Esc again to close the TUI. Scroll long
 messages with `j`/`k`, Up/Down, or `g`/`G` (start/end). The action
 keys remain visible while scrolling.
 
@@ -64,6 +64,20 @@ If the daemon's reply is lost, saving may have
 succeeded: check the current configuration before retrying. Saves performed by
 kvn use an atomic temporary file and rename, so an interrupted write cannot
 replace a valid configuration with a partial file.
+
+## Repair invalid configuration
+
+When kvn finds an invalid config at startup, the TUI shows the first affected
+file in this order: `settings.json`, `routing.json`, `profiles.json`. Press
+Enter to edit a private copy at the first reported line. After a successful
+save, kvn archives the original in `~/.config/kvn-tui/recovery/` and checks
+again. Backspace, `q`, or Esc dismisses the repair screen. Press Enter to
+reopen it. To close the TUI, press `q` or Esc twice.
+
+Connection and reconnection attempts are blocked until all three files load
+and any legacy Steam or Telegram routing rules have been migrated. An active
+tunnel can still be disconnected normally. If the migration fails, the
+repair screen shows the cause and Enter retries the migration.
 
 ## File structure
 
@@ -592,19 +606,16 @@ line when a connection comes up (`Not routed until downloaded: …`); kvn
 downloads it and reconnects once it is there. After a failed download it waits
 for the next retry instead of trying again on every connection.
 
-Steam and Telegram overrides set in an earlier release become rules: when the
-daemon starts, every mode in the file gets `geosite-steam` / `geoip-steam`
-(and `geosite-telegram` / `geoip-telegram`) with the override's route ahead of
-its own rules, the rule-sets keep their sources and downloaded files, and the
-old `service_routes` setting leaves `settings.json`. While `routing.json` fails
-its checks the move waits for the next start, and the overrides stay where they
-are.
+Steam and Telegram overrides from earlier releases move into rules at daemon
+startup or after a successful repair. Every mode gets the missing
+`geosite-steam` / `geoip-steam` and `geosite-telegram` / `geoip-telegram`
+rules for the services with overrides, using the configured route. The
+rule-sets keep their sources and downloaded files. kvn clears the old
+`service_routes` setting in `settings.json` after saving the routing rules.
 
-kvn reads `routing.json` when the daemon starts and when the configuration is
-reloaded. A file that fails these checks is reported in the status line and
-left untouched, and kvn does not connect until the file is fixed: at startup it
-does not auto-connect, and `Enter`, `r`, `kvn connect`, `kvn reconnect` and
-`kvn toggle` fail with `Connection blocked: routing.json is invalid`. A file
+kvn reads `routing.json` when the daemon starts, when the configuration is
+reloaded, and before connecting. If it finds an error, kvn reports it and
+blocks connection attempts until the file is fixed. A file
 that breaks while the VPN is connected leaves that connection running; only new
 connections and reconnects are refused.
 
