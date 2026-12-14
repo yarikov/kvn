@@ -64,7 +64,7 @@ pub(crate) fn launcher_needs_update() -> bool {
 }
 
 pub const OMAKVN_PLUGIN_ID: &str = "yarikov.omakvn";
-pub const OMAKVN_MIN_VERSION: Version = Version::new(1, 2, 0);
+pub const OMAKVN_MIN_VERSION: Version = Version::new(1, 3, 0);
 pub const OMARCHY_SETUP_COMMAND: &str = "kvn setup --omarchy";
 
 pub(crate) fn omakvn_update_command(launcher_files_need_update: bool) -> &'static str {
@@ -384,9 +384,9 @@ mod tests {
     #[test]
     fn the_omakvn_state_compares_the_manifest_version_with_the_required_one() {
         for (version, expected) in [
-            (Some("1.2.0"), OmakvnState::Installed),
+            (Some("1.3.0"), OmakvnState::Installed),
             (Some("9.0.0"), OmakvnState::Installed),
-            (Some("1.1.0"), OmakvnState::Outdated),
+            (Some("1.2.0"), OmakvnState::Outdated),
             (Some("not a version"), OmakvnState::Outdated),
             (None, OmakvnState::Outdated),
         ] {
@@ -423,7 +423,7 @@ mod tests {
             omakvn_status(),
             OmakvnStatus {
                 state: OmakvnState::Outdated,
-                required_version: "1.2.0".into(),
+                required_version: "1.3.0".into(),
             }
         );
     }
