@@ -4,6 +4,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
 use crate::app::model::Model;
+use crate::support_prompt::SupportAction;
 use crate::ui::layout::text::{align_in_centered_column, visual_width};
 
 use super::onboarding::{ONBOARDING_POPUP_WIDTH, wrap_plain};
@@ -13,10 +14,15 @@ use super::popup::{
 use super::{CONFIRM_ACTION, overlay_footer};
 
 pub(super) fn draw(frame: &mut Frame, model: &Model, area: Rect) {
-    const ITEMS: [&str; 3] = ["Buy me a coffee ☕", "Maybe later", "Don't ask again"];
+    let items = SupportAction::ALL.map(|action| match action {
+        SupportAction::Donate => "Buy me a coffee ☕",
+        SupportAction::StarOnGitHub => "Star on GitHub ⭐",
+        SupportAction::RemindLater => "Maybe later",
+        SupportAction::Dismiss => "Don't ask again",
+    });
     let horizontal_area = centered_fixed_width_rect(ONBOARDING_POPUP_WIDTH, area);
     let row_width = horizontal_area.width.saturating_sub(2) as usize;
-    let column_width = ITEMS
+    let column_width = items
         .iter()
         .map(|label| visual_width(label))
         .max()
@@ -29,13 +35,13 @@ pub(super) fn draw(frame: &mut Frame, model: &Model, area: Rect) {
             lines.push(Line::from(""));
         }
         lines.extend(wrap_plain(
-            "If it saves you time, you can say thanks with a coffee.",
+            "If it saves you time, you can say thanks with a coffee or a star on GitHub.",
             row_width,
         ));
         if !compact {
             lines.push(Line::from(""));
         }
-        for (index, label) in ITEMS.iter().enumerate() {
+        for (index, label) in items.iter().enumerate() {
             let style = if index == model.support_selected {
                 model.theme.selected()
             } else {

@@ -5,9 +5,26 @@ use anyhow::{Context, Result};
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
-pub const INITIAL_DELAY_DAYS: i64 = 14;
+pub const INITIAL_DELAY_DAYS: i64 = 30;
 pub const REMINDER_DELAY_DAYS: i64 = 30;
 pub const SUPPORT_URL: &str = "https://web.tribute.tg/d/QUv";
+
+#[derive(Clone, Copy)]
+pub(crate) enum SupportAction {
+    Donate,
+    StarOnGitHub,
+    RemindLater,
+    Dismiss,
+}
+
+impl SupportAction {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Donate,
+        Self::StarOnGitHub,
+        Self::RemindLater,
+        Self::Dismiss,
+    ];
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,9 +145,9 @@ mod tests {
     }
 
     #[test]
-    fn initial_schedule_becomes_due_after_fourteen_days() {
+    fn initial_schedule_becomes_due_after_thirty_days() {
         let now = now();
-        let deadline: Timestamp = "2026-09-24T12:00:00Z".parse().unwrap();
+        let deadline: Timestamp = "2026-10-10T12:00:00Z".parse().unwrap();
         let mut state = SupportPromptState::default();
         assert!(state.schedule_initial(now));
         assert!(!state.is_due(deadline - SignedDuration::from_secs(1)));
@@ -242,7 +259,7 @@ mod tests {
         let state = load_for_daemon(Some(completed_at));
         assert_eq!(
             state.next_show_at,
-            Some("2026-09-21T12:00:00Z".parse().unwrap())
+            Some("2026-10-07T12:00:00Z".parse().unwrap())
         );
         assert_eq!(load_at(&path).unwrap(), Some(state));
     }
@@ -259,7 +276,7 @@ mod tests {
         let state = load_for_daemon(Some(now()));
         assert_eq!(
             state.next_show_at,
-            Some("2026-09-24T12:00:00Z".parse().unwrap())
+            Some("2026-10-10T12:00:00Z".parse().unwrap())
         );
         assert_eq!(load_at(&path).unwrap(), Some(state));
     }

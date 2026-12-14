@@ -3,10 +3,10 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
-pub(super) fn open_support_page() -> Result<()> {
+pub(super) fn open_url(url: &str) -> Result<()> {
     let mut command = Command::new("xdg-open");
     command
-        .arg(crate::support_prompt::SUPPORT_URL)
+        .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
