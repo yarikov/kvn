@@ -197,6 +197,9 @@ Clients talk to the daemon in newline-delimited JSON over
   for example in `kvn status`. Each `Attach` also makes the daemon read the
   installed omakvn manifest again, so a plugin that reconnects after
   `omarchy plugin update` sees its new state.
+  An `Attach` with `"snapshot_encoding": "ascii"` opts that connection into
+  ASCII snapshots. The daemon includes the same field in each snapshot and
+  escapes non-ASCII characters. UTF-8 is the default.
 - **Detach**: sent by a TUI when it exits with `q`.
 - **Key**: the TUI forwards key presses. The daemon interprets them with the
   same `update` code the TUI would, so behavior does not depend on the client.
