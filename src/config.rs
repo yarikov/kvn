@@ -6,6 +6,7 @@ pub(crate) mod json_pointer;
 pub(crate) mod merge;
 pub mod profile;
 pub(crate) mod recovery;
+pub(crate) mod repair;
 pub mod routing;
 pub mod subscription;
 
@@ -612,14 +613,32 @@ fn move_service_routes_at(
     config: &mut Config,
     routing: &mut routing::RoutingConfig,
 ) -> Result<bool> {
-    let Some(legacy) = config.settings.geo_routing.legacy_service_routes.clone() else {
+    let Some(legacy) = config.settings.geo_routing.legacy_service_routes.as_ref() else {
         return Ok(false);
     };
-    *routing = routing::update_routing_at(routing_path, |routing| {
-        routing.adopt_service_routes(&legacy)
-    })?;
-    config.settings.geo_routing.legacy_service_routes = None;
-    save_file_at(ConfigFile::Settings, settings_path, config)?;
+    let expected = read_optional(settings_path)?;
+    let mut updated = match expected.as_deref() {
+        Some(contents) => config.with_settings(check_settings(contents, settings_path)?),
+        None => config.clone(),
+    };
+    anyhow::ensure!(
+        updated.settings.geo_routing.legacy_service_routes.as_ref() == Some(legacy),
+        "Legacy service routes in {settings_path:?} changed while they were being migrated"
+    );
+    let updated_routing =
+        routing::update_routing_at(routing_path, |routing| routing.adopt_service_routes(legacy))?;
+    updated.settings.geo_routing.legacy_service_routes = None;
+    updated.settings.geo_routing.forget_legacy_regions();
+    updated.normalize();
+    save_file_at_revision(
+        ConfigFile::Settings,
+        settings_path,
+        &updated,
+        expected.as_deref().map(str::as_bytes),
+    )
+    .with_context(|| format!("Failed to clear migrated service routes in {settings_path:?}"))?;
+    *config = updated;
+    *routing = updated_routing;
     Ok(true)
 }
 

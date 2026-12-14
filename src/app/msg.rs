@@ -191,6 +191,12 @@ pub enum IpcCommand {
         target: CopiedTarget,
     },
     ReloadConfig,
+    CheckConfig,
+    RepairConfig {
+        file: crate::config::repair::RepairFile,
+        original: Vec<u8>,
+        edited: String,
+    },
     ApplyEditedProfiles {
         base: Box<crate::config::profile::ProfilesDocument>,
         edited: Box<crate::config::profile::ProfilesDocument>,
@@ -391,6 +397,10 @@ pub struct StateSnapshot {
     pub settings_edit_result: Option<SettingsEditResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing_edit_result: Option<RoutingEditResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_repair_error: Option<String>,
+    #[serde(default)]
+    pub config_issue: Option<crate::config::repair::ConfigIssue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll_result: Option<crate::app::scroll::ScrollPosition>,
     pub connection: ConnectionState,

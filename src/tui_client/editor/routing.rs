@@ -6,13 +6,13 @@ use anyhow::{Context, Result};
 
 use super::{
     EditIssue, EditSession, EditorOutcome, EditorSnapshot, ExternalEditor, conflict_message,
-    diagnostics_issue, edit_until_saved, finish_edit, load_issue, unresolved_conflicts,
-    write_editor_schema,
+    edit_until_saved, finish_edit, unresolved_conflicts, write_editor_schema,
 };
 use crate::app::model::{RoutingRulesEdit, RoutingSettingsRow};
 use crate::app::msg::{IpcCommand, RoutingEditResult};
 use crate::config::json_pointer::JsonIndex;
-use crate::config::routing::{RoutingConfig, RoutingEditBase, RoutingProblem, routing_json_schema};
+use crate::config::repair::routing_issue;
+use crate::config::routing::{RoutingConfig, RoutingEditBase, routing_json_schema};
 
 struct RoutingEdit {
     base: RoutingEditBase,
@@ -172,14 +172,8 @@ fn snapshot_contents(routing: &RoutingConfig, json_schema: Option<String>) -> Re
 
 fn check_routing_edit(contents: &str, path: &Path) -> Result<RoutingConfig, EditIssue> {
     unresolved_conflicts(contents)?;
-    crate::config::routing::check_routing(contents).map_err(|problem| match problem {
-        RoutingProblem::Invalid(diagnostics) => diagnostics_issue(contents, diagnostics),
-        RoutingProblem::NewerSchema(_) => EditIssue {
-            line: JsonIndex::new(contents).line("/schema_version"),
-            message: format!("{:#}", problem.into_error(path)),
-        },
-        RoutingProblem::Json(_) | RoutingProblem::Shape(_) => load_issue(problem.into_error(path)),
-    })
+    crate::config::routing::check_routing(contents)
+        .map_err(|problem| routing_issue(contents, path, problem))
 }
 
 #[cfg(test)]

@@ -198,6 +198,14 @@ impl<'a> Widget for StatusBar<'a> {
         };
 
         let mut right = Vec::new();
+        if let Some(issue) = &self.model.config_issue {
+            let hint = if issue.retry_migration {
+                "Routing migration · Enter — Retry".into()
+            } else {
+                format!("{} · Enter — Repair", issue.file.name())
+            };
+            right.push((hint, self.model.theme.error(), 5));
+        }
         if self.model.config.settings.kill_switch {
             right.push(("KS".to_string(), self.model.theme.accent(), 4));
         }

@@ -25,7 +25,8 @@ use tick::handle_tick;
 use traffic::handle_traffic_stats_updated;
 
 pub(crate) use config_reload::{
-    handle_config_edit_saved, handle_config_reloaded, handle_routing_edit_saved,
+    handle_config_edit_saved, handle_config_reloaded, handle_config_repaired,
+    handle_routing_edit_saved,
 };
 
 pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {

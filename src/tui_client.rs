@@ -217,9 +217,9 @@ fn connect_to_current_daemon() -> Result<(IpcClient, crate::app::msg::StateSnaps
         let compatible = snapshot_is_compatible(&value);
 
         if compatible {
-            let mut snapshot: crate::app::msg::StateSnapshot = serde_json::from_value(value)
-                .context("Malformed state snapshot from the daemon")?;
+            let mut snapshot = check_config(&mut client)?;
             if snapshot.connection == ConnectionState::Idle
+                && snapshot.config_issue.is_none()
                 && let Some(profile_id) = reconnect_profile
             {
                 client.send(&IpcCommand::ConnectProfile { profile_id })?;
@@ -277,10 +277,16 @@ fn snapshot_is_compatible(value: &serde_json::Value) -> bool {
         == Some(env!("CARGO_PKG_VERSION"))
         && value.get("ipc_version").and_then(serde_json::Value::as_u64)
             == Some(u64::from(crate::ipc::IPC_VERSION))
+        && value.get("config_issue").is_some()
         && value
             .get("supports_viewport_scroll")
             .and_then(serde_json::Value::as_bool)
             == Some(true)
+}
+
+fn check_config(client: &mut IpcClient) -> Result<crate::app::msg::StateSnapshot> {
+    let request = client.send_request(&IpcCommand::CheckConfig)?;
+    client.read_response(request, handler::IPC_INTERACTION_TIMEOUT)
 }
 
 fn apply_initial_snapshot(
@@ -340,6 +346,7 @@ fn wait_for_daemon_disconnect(rx: &Receiver<Msg>, deadline: Instant) {
 
 fn apply_snapshot(model: &mut Model, snapshot: crate::app::msg::StateSnapshot) {
     model.connection = snapshot.connection;
+    model.config_issue = snapshot.config_issue;
     model.status =
         crate::app::model::AppStatus::from_snapshot(snapshot.status, snapshot.status_is_error);
     model.status_revision = snapshot.status_revision;
@@ -526,6 +533,7 @@ mod tests {
             "daemon_version": env!("CARGO_PKG_VERSION"),
             "ipc_version": crate::ipc::IPC_VERSION,
             "supports_viewport_scroll": true,
+            "config_issue": null,
         });
         assert!(snapshot_is_compatible(&current));
         let mut unsupported = current.clone();
@@ -541,11 +549,13 @@ mod tests {
             "daemon_version": "0.0.0",
             "ipc_version": crate::ipc::IPC_VERSION,
             "supports_viewport_scroll": true,
+            "config_issue": null,
         })));
         assert!(!snapshot_is_compatible(&serde_json::json!({
             "daemon_version": env!("CARGO_PKG_VERSION"),
             "ipc_version": crate::ipc::IPC_VERSION + 1,
             "supports_viewport_scroll": true,
+            "config_issue": null,
         })));
     }
 

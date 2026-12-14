@@ -7,21 +7,56 @@ mod routing_rules;
 mod support;
 
 use anyhow::Result;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::model::{MainPaneFocus, Overlay, SettingsMenuPage};
 use crate::app::msg::IpcCommand;
+use crate::tui_client::editor::retry::PromptAction;
 
 use super::{ClientLoop, Flow};
 
 pub(super) fn handle(state: &mut ClientLoop, key: KeyEvent) -> Result<Flow> {
+    if quit::is_interrupt(&key) {
+        return Ok(quit::stop_daemon(state));
+    }
+    if key.kind == KeyEventKind::Press
+        && std::mem::take(&mut state.exit_on_next_cancel)
+        && key.modifiers.is_empty()
+        && matches!(key.code, KeyCode::Char('q') | KeyCode::Esc)
+    {
+        return quit::detach(state);
+    }
+    if let Some(issue) = &state.model.config_issue {
+        if let Some(prompt) = &mut state.config_prompt {
+            state.needs_redraw = true;
+            match prompt.handle(&crate::tui_client::input::InputEvent::Key(key)) {
+                Some(PromptAction::Continue) => {
+                    state.config_repair_failure = None;
+                    if issue.retry_migration
+                        || !editor::open(state, editor::EditedFile::Repair(issue.file))?
+                    {
+                        state.client.send(&IpcCommand::CheckConfig)?;
+                    }
+                }
+                Some(PromptAction::Cancel) => {
+                    state.config_prompt = None;
+                    state.exit_on_next_cancel = true;
+                }
+                Some(PromptAction::Back) => state.config_prompt = None,
+                None => {}
+            }
+            return Ok(Flow::Continue);
+        }
+        if key.modifiers.is_empty() && matches!(key.code, KeyCode::Enter | KeyCode::Char('r')) {
+            state.config_prompt = Some(Default::default());
+            state.needs_redraw = true;
+            return Ok(Flow::Continue);
+        }
+    }
     if !crate::ui::layout::terminal_size_supported(state.terminal_area()?) {
         return quit::handle_unsupported_size(state, key);
     }
     let completes_go_first = state.go_first_sequence.feed(&key.code);
-    if quit::is_interrupt(&key) {
-        return Ok(quit::stop_daemon(state));
-    }
     match state.model.overlay {
         Overlay::Onboarding(step) => onboarding::handle(state, step, key, completes_go_first),
         Overlay::Support => support::handle(state, key, completes_go_first),

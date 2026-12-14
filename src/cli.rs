@@ -528,7 +528,8 @@ fn ensure_snapshot_compatible(value: &serde_json::Value) -> Result<()> {
         .unwrap_or_default();
     anyhow::ensure!(
         daemon_version == env!("CARGO_PKG_VERSION")
-            && ipc_version == u64::from(crate::ipc::IPC_VERSION),
+            && ipc_version == u64::from(crate::ipc::IPC_VERSION)
+            && value.get("config_issue").is_some(),
         "running daemon {} (IPC {}) is incompatible with kvn {} (IPC {}); restart kvn-tui.service or open the TUI",
         daemon_version,
         ipc_version,
@@ -564,7 +565,9 @@ fn run_status(json: bool) -> Result<()> {
 
 fn run_connect(query: &str) -> Result<()> {
     let mut client = attach_or_start_client()?;
-    let snap = fetch_snapshot(&mut client)?;
+    fetch_snapshot(&mut client)?;
+    let snap = send_command(&mut client, IpcCommand::CheckConfig)?;
+    ensure_config_allows_connection(&snap)?;
     let id = resolve_profile(&snap, query)?;
     let snap = send_command(&mut client, IpcCommand::ConnectProfile { profile_id: id })?;
     print_command_result(&snap)
@@ -587,10 +590,19 @@ fn run_reconnect() -> Result<()> {
         "cannot reconnect while VPN is disconnected"
     );
     let mut client = attach_client()?;
-    let snap = fetch_snapshot(&mut client)?;
+    fetch_snapshot(&mut client)?;
+    let snap = send_command(&mut client, IpcCommand::CheckConfig)?;
+    ensure_config_allows_connection(&snap)?;
     ensure_can_reconnect(snap.connection)?;
     let snap = send_command(&mut client, IpcCommand::Reconnect)?;
     print_command_result(&snap)
+}
+
+fn ensure_config_allows_connection(snapshot: &StateSnapshot) -> Result<()> {
+    if let Some(issue) = &snapshot.config_issue {
+        anyhow::bail!("{}\n{}", issue.blocked_message(), issue.details.message);
+    }
+    Ok(())
 }
 
 fn ensure_can_reconnect(connection: ConnectionState) -> Result<()> {
@@ -603,7 +615,11 @@ fn ensure_can_reconnect(connection: ConnectionState) -> Result<()> {
 
 fn run_toggle() -> Result<()> {
     let mut client = attach_or_start_client()?;
-    fetch_snapshot(&mut client)?;
+    let snapshot = fetch_snapshot(&mut client)?;
+    if snapshot.connection == ConnectionState::Idle {
+        let snapshot = send_command(&mut client, IpcCommand::CheckConfig)?;
+        ensure_config_allows_connection(&snapshot)?;
+    }
     let snap = send_command(&mut client, IpcCommand::Toggle)?;
     print_command_result(&snap)
 }
@@ -1696,6 +1712,8 @@ esac
             profiles_edit_result: None,
             settings_edit_result: None,
             routing_edit_result: None,
+            config_issue: None,
+            config_repair_error: None,
             scroll_result: None,
             connection: ConnectionState::Idle,
             status: "ok".into(),

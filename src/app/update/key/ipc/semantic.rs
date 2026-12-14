@@ -2,17 +2,20 @@ use crate::app::effect::Effect;
 use crate::app::model::{AppStatus, ConnectionState, Model, StatusKey};
 use uuid::Uuid;
 
-use crate::app::update::connection::queue_connect;
+use crate::app::update::connection::{queue_connect, report_config_block};
 use crate::app::update::status::push_status;
 
 pub(super) fn connect_profile(model: &mut Model, profile_id: Uuid) -> Vec<Effect> {
+    let mut effects = vec![];
+    if report_config_block(model, &mut effects) {
+        return effects;
+    }
     let profile_name = model
         .config
         .profiles
         .iter()
         .find(|profile| profile.id == profile_id)
         .map(|profile| profile.name.clone());
-    let mut effects = vec![];
     match profile_name {
         Some(profile_name) => {
             if queue_connect(model, profile_id, &mut effects) {
@@ -54,13 +57,16 @@ pub(super) fn disconnect(model: &mut Model) -> Vec<Effect> {
 }
 
 pub(super) fn reconnect(model: &mut Model) -> Vec<Effect> {
+    let mut effects = vec![];
+    if report_config_block(model, &mut effects) {
+        return effects;
+    }
     let profile_id = match model.connection {
         ConnectionState::Connected => model.active_profile_id,
         ConnectionState::Connecting | ConnectionState::ConnectPending => {
             model.connecting_profile_id
         }
         ConnectionState::Idle => {
-            let mut effects = vec![];
             push_status(
                 &mut effects,
                 model,
@@ -102,6 +108,9 @@ fn connect_known_profile(
         .and_then(|id| model.config.profiles.iter().find(|p| p.id == id))
         .map(|profile| (profile.id, profile.name.clone()));
     let mut effects = vec![];
+    if report_config_block(model, &mut effects) {
+        return effects;
+    }
     match target {
         Some((profile_id, profile_name)) => {
             if queue_connect(model, profile_id, &mut effects) {

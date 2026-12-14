@@ -162,6 +162,7 @@ fn run_loop(
         let mut profiles_edit_result = profiles_edit_requested.then(missing_edit_result);
         let mut settings_edit_result = settings_edit_requested.then(missing_edit_result);
         let mut routing_edit_result = routing_edit_requested.then(missing_edit_result);
+        let mut config_repair_error = None;
         let before = config_io::UpdateBaseline::capture(model);
         let mut effects = update(model, msg);
         config_io::persist_config_changes(model, before, &mut effects);
@@ -184,6 +185,9 @@ fn run_loop(
                     | Effect::PersistOnboarding { .. }
                     | Effect::CommitEditedConfig { .. }
                     | Effect::CommitEditedRouting { .. }
+                    | Effect::CheckConfig
+                    | Effect::ReloadConfig
+                    | Effect::RepairConfig { .. }
                     | Effect::UpdateSubscription { .. }
                     | Effect::BroadcastState
                     | Effect::ApplyKillSwitch { .. }
@@ -212,6 +216,9 @@ fn run_loop(
                 Some(EditReply::Routing(result)) if routing_edit_requested => {
                     routing_edit_result = Some(result);
                 }
+                Some(EditReply::Repair(result)) if response_to.is_some() => {
+                    config_repair_error = result.err();
+                }
                 _ => {}
             }
         }
@@ -225,6 +232,7 @@ fn run_loop(
             snapshot.profiles_edit_result = profiles_edit_result;
             snapshot.settings_edit_result = settings_edit_result;
             snapshot.routing_edit_result = routing_edit_result;
+            snapshot.config_repair_error = config_repair_error;
             if response_to.is_some() {
                 snapshot.scroll_result = model.scroll_result.take();
             }
@@ -275,7 +283,10 @@ fn probe_integration_setup(model: &mut Model) {
 }
 
 fn reconcile_auto_connect_state(model: &mut Model) {
-    if !model.config.settings.auto_connect || !crate::doctor::polkit_authorization_denied() {
+    if model.config_issue.is_some()
+        || !model.config.settings.auto_connect
+        || !crate::doctor::polkit_authorization_denied()
+    {
         return;
     }
     tracing::info!("Disabling auto-connect: passwordless polkit is not set up");
@@ -319,6 +330,8 @@ pub(crate) fn build_snapshot(
         profiles_edit_result: None,
         settings_edit_result: None,
         routing_edit_result: None,
+        config_repair_error: None,
+        config_issue: model.config_issue.clone(),
         scroll_result: None,
         connection: model.connection,
         status: model.status_text().to_string(),
@@ -399,6 +412,146 @@ fn spawn_signal_handler(tx: Sender<Msg>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::cancel_startup_auto_connect;
+
+    #[test]
+    fn repair_requests_advance_through_one_file_at_a_time() {
+        use super::*;
+        use crate::config::repair::RepairFile;
+        use crate::ipc::IpcClient;
+        use crate::test_helpers::{ENV_LOCK, EnvVarGuard};
+
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _runtime = EnvVarGuard::set("XDG_RUNTIME_DIR", dir.path());
+        let _config = EnvVarGuard::set("XDG_CONFIG_HOME", dir.path());
+        let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
+        let profile = crate::config::profile::Profile::new_vless(
+            "Test".into(),
+            "192.0.2.1".into(),
+            443,
+            uuid::Uuid::new_v4().to_string(),
+        );
+        let profile_id = profile.id;
+        let mut config = crate::test_helpers::saved_config();
+        config.profiles.push(profile);
+        config.settings.last_connected_profile = Some(profile_id);
+        config.settings.auto_connect = true;
+        config.settings.geo_routing.legacy_service_routes =
+            Some(serde_json::json!({"telegram": "proxy"}));
+        crate::config::save_config(&config).unwrap();
+        let mut routing = crate::config::load_routing(&config.settings.geo_routing, true).unwrap();
+        let valid_routing = serde_json::to_string_pretty(&routing).unwrap();
+        let telegram = routing.rule_sets.remove("geosite-telegram").unwrap();
+        routing
+            .rule_sets
+            .insert("geosite-telegram-alias".into(), telegram);
+        std::fs::write(
+            RepairFile::Routing.path().unwrap(),
+            serde_json::to_string_pretty(&routing).unwrap(),
+        )
+        .unwrap();
+
+        let broken = "{\n  broken\n}";
+        let files = [
+            RepairFile::Settings,
+            RepairFile::Routing,
+            RepairFile::Profiles,
+        ];
+        let valid = files.map(|file| {
+            let path = file.path().unwrap();
+            let valid = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(path, broken).unwrap();
+            valid
+        });
+        let mut model = Model::new().unwrap();
+        assert_eq!(model.connection, ConnectionState::Idle);
+        let (tx, rx) = channel();
+        let server = IpcServer::bind(tx.clone()).unwrap();
+        let worker = thread::spawn(move || {
+            let shared = DaemonShared {
+                process_slot: Arc::new(Mutex::new(ProcessSlot::new(0))),
+                connect_coordinator: Arc::new(Mutex::new(())),
+                singbox_log_pruned_at: Arc::new(Mutex::new(None)),
+            };
+            run_loop(
+                &mut model,
+                rx,
+                &tx,
+                &shared,
+                &server,
+                LogSessionOffsets::default(),
+            )
+            .unwrap();
+        });
+        let mut client = IpcClient::connect().unwrap();
+        let mut request = |command| {
+            let id = client.send_request(&command).unwrap();
+            client.read_response(id, Duration::from_secs(2)).unwrap()
+        };
+        let mut snapshot = request(IpcCommand::CheckConfig);
+        for (file, edited) in files.into_iter().zip(valid) {
+            let issue = snapshot.config_issue.take().unwrap();
+            assert_eq!(issue.file, file);
+            assert_eq!(issue.details.line, Some(2));
+            let blocked = request(IpcCommand::ConnectProfile { profile_id });
+            assert!(blocked.status.starts_with(&issue.blocked_message()));
+            assert_eq!(blocked.connection, ConnectionState::Idle);
+
+            let rejected = request(IpcCommand::RepairConfig {
+                file,
+                original: b"outdated contents".to_vec(),
+                edited: edited.clone(),
+            });
+            assert!(rejected.config_repair_error.unwrap().contains("changed"));
+            assert_eq!(
+                std::fs::read_to_string(file.path().unwrap()).unwrap(),
+                broken
+            );
+            snapshot = request(IpcCommand::RepairConfig {
+                file,
+                original: broken.as_bytes().to_vec(),
+                edited,
+            });
+            assert!(snapshot.config_repair_error.is_none());
+        }
+        let issue = snapshot.config_issue.unwrap();
+        assert!(issue.retry_migration);
+        assert!(issue.details.message.contains("geosite-telegram-alias"));
+        let blocked = request(IpcCommand::ConnectProfile { profile_id });
+        assert!(blocked.status.starts_with(&issue.blocked_message()));
+        assert_eq!(blocked.connection, ConnectionState::Idle);
+        let saved = crate::config::load_config_read_only()
+            .into_result()
+            .unwrap();
+        assert!(saved.settings.geo_routing.legacy_service_routes.is_some());
+
+        std::fs::write(RepairFile::Routing.path().unwrap(), valid_routing).unwrap();
+        let snapshot = request(IpcCommand::CheckConfig);
+        assert!(snapshot.config_issue.is_none());
+        assert_eq!(snapshot.connection, ConnectionState::Idle);
+        assert!(
+            snapshot
+                .routing
+                .mode("global")
+                .unwrap()
+                .rules
+                .iter()
+                .any(|rule| {
+                    rule.matches
+                        == crate::config::routing::RuleMatch::RuleSet("geosite-telegram".into())
+                        && rule.route == crate::config::routing::RuleRoute::Proxy
+                })
+        );
+        assert!(
+            snapshot
+                .settings
+                .geo_routing
+                .legacy_service_routes
+                .is_none()
+        );
+        client.send(&IpcCommand::Quit).unwrap();
+        worker.join().unwrap();
+    }
 
     #[test]
     fn editor_requests_report_commit_results_without_leaking_into_later_snapshots() {
