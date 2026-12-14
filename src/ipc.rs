@@ -1,9 +1,11 @@
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -61,7 +63,44 @@ pub fn wait_for_daemon_exit(timeout: Duration) -> bool {
 }
 
 pub struct IpcServer {
-    clients: Arc<Mutex<Vec<UnixStream>>>,
+    clients: Arc<Mutex<Vec<Subscriber>>>,
+}
+
+struct Subscriber {
+    stream: UnixStream,
+    ascii: Arc<AtomicBool>,
+}
+
+const ASCII_SNAPSHOT_ENCODING: &str = "ascii";
+
+#[derive(serde::Serialize)]
+struct AsciiSnapshot<'a> {
+    snapshot_encoding: &'static str,
+    #[serde(flatten)]
+    snapshot: &'a StateSnapshot,
+}
+
+fn ascii_snapshot_line(snapshot: &StateSnapshot) -> serde_json::Result<String> {
+    let json = serde_json::to_string(&AsciiSnapshot {
+        snapshot_encoding: ASCII_SNAPSHOT_ENCODING,
+        snapshot,
+    })?;
+    if json.is_ascii() {
+        return Ok(json + "\n");
+    }
+
+    // NOTE: serde_json already escapes control characters and delimiters. Every
+    // remaining non-ASCII code unit is inside a JSON string.
+    let mut line = String::with_capacity(json.len() + 1);
+    for unit in json.encode_utf16() {
+        if unit <= 0x7f {
+            line.push(char::from(unit as u8));
+        } else {
+            write!(line, r"\u{unit:04x}").expect("writing to a String is infallible");
+        }
+    }
+    line.push('\n');
+    Ok(line)
 }
 
 impl IpcServer {
@@ -77,7 +116,7 @@ impl IpcServer {
         let listener = UnixListener::bind(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
             .context("Failed to chmod IPC socket")?;
-        let clients: Arc<Mutex<Vec<UnixStream>>> = Arc::new(Mutex::new(Vec::new()));
+        let clients = Arc::new(Mutex::new(Vec::new()));
         let clients_clone = clients.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
@@ -94,8 +133,11 @@ impl IpcServer {
                             tracing::warn!("Failed to set IPC write timeout: {e}");
                         }
                         let tx = tx.clone();
-                        let clients = clients_clone.clone();
-                        clients.lock().unwrap().push(writer);
+                        let ascii = Arc::new(AtomicBool::new(false));
+                        clients_clone.lock().unwrap().push(Subscriber {
+                            stream: writer,
+                            ascii: ascii.clone(),
+                        });
                         thread::spawn(move || {
                             let reader = BufReader::new(stream);
                             for line in reader.lines() {
@@ -109,9 +151,19 @@ impl IpcServer {
                                                 .and_then(|object| object.remove("request_id"))
                                                 .and_then(|value| value.as_str().map(str::to_owned))
                                                 .and_then(|value| Uuid::parse_str(&value).ok());
+                                            let wants_ascii = value
+                                                .get("snapshot_encoding")
+                                                .and_then(serde_json::Value::as_str)
+                                                == Some(ASCII_SNAPSHOT_ENCODING);
                                             if let Ok(command) =
                                                 serde_json::from_value::<IpcCommand>(value)
                                             {
+                                                // NOTE: Record the format before Attach can trigger a broadcast.
+                                                if wants_ascii
+                                                    && matches!(command, IpcCommand::Attach)
+                                                {
+                                                    ascii.store(true, Ordering::Relaxed);
+                                                }
                                                 let message = match request_id {
                                                     Some(request_id) => Msg::IpcRequest {
                                                         command,
@@ -136,28 +188,41 @@ impl IpcServer {
     }
 
     pub fn broadcast(&self, snapshot: &StateSnapshot) {
-        let json = match serde_json::to_string(snapshot) {
-            Ok(s) => s + "\n",
-            Err(e) => {
-                tracing::warn!("Failed to serialize state snapshot: {e}");
-                return;
-            }
-        };
-
         // NOTE: writes happen on clones outside the clients lock, each bounded by
         // BROADCAST_WRITE_TIMEOUT, so a TUI that stops reading cannot stall the
         // daemon main loop or the other clients.
-        let writers: Vec<(RawFd, UnixStream)> = {
+        let writers: Vec<(RawFd, UnixStream, bool)> = {
             let guard = self.clients.lock().unwrap();
             guard
                 .iter()
-                .filter_map(|s| s.try_clone().ok().map(|c| (s.as_raw_fd(), c)))
+                .filter_map(|subscriber| {
+                    let stream = &subscriber.stream;
+                    let ascii = subscriber.ascii.load(Ordering::Relaxed);
+                    stream
+                        .try_clone()
+                        .ok()
+                        .map(|s| (stream.as_raw_fd(), s, ascii))
+                })
                 .collect()
         };
 
+        let mut ascii_line = None;
+        let mut utf8_line = None;
         let mut dead_fds: HashSet<RawFd> = HashSet::new();
-        for (fd, mut client) in writers {
-            if let Err(e) = client.write_all(json.as_bytes()) {
+        for (fd, mut client, ascii) in writers {
+            let line = if ascii {
+                ascii_line.get_or_insert_with(|| ascii_snapshot_line(snapshot))
+            } else {
+                utf8_line.get_or_insert_with(|| serde_json::to_string(snapshot).map(|s| s + "\n"))
+            };
+            let line = match line {
+                Ok(line) => line,
+                Err(e) => {
+                    tracing::warn!("Failed to serialize state snapshot: {e}");
+                    break;
+                }
+            };
+            if let Err(e) = client.write_all(line.as_bytes()) {
                 tracing::debug!("Dropping IPC client (fd={fd}): {e}");
                 let _ = client.shutdown(Shutdown::Both);
                 dead_fds.insert(fd);
@@ -166,7 +231,7 @@ impl IpcServer {
 
         if !dead_fds.is_empty() {
             let mut guard = self.clients.lock().unwrap();
-            guard.retain(|s| !dead_fds.contains(&s.as_raw_fd()));
+            guard.retain(|s| !dead_fds.contains(&s.stream.as_raw_fd()));
         }
     }
 }
@@ -482,6 +547,61 @@ mod tests {
 
         cleanup_socket();
         unsafe { std::env::remove_var("XDG_RUNTIME_DIR") };
+    }
+
+    #[test]
+    fn attach_can_opt_into_ascii_snapshots_per_connection() {
+        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", tmp.path());
+        let (tx, rx) = channel();
+        let server = IpcServer::bind(tx).unwrap();
+        let attach = |request: &str| {
+            let mut socket = UnixStream::connect(socket_path().unwrap()).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            socket.write_all(request.as_bytes()).unwrap();
+            assert!(matches!(
+                rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+                Msg::IpcCommand(IpcCommand::Attach)
+            ));
+            BufReader::new(socket)
+        };
+        let mut utf8 = attach("{\"cmd\":\"Attach\"}\n");
+        let mut ascii = attach("{\"cmd\":\"Attach\",\"snapshot_encoding\":\"ascii\"}\n");
+
+        let mut snapshot = sample_snapshot();
+        server.broadcast(&snapshot);
+        let mut line = String::new();
+        ascii.read_line(&mut line).unwrap();
+        assert!(line.is_ascii());
+
+        snapshot.status = "Привет 👋 \"[]{}\"\n\\u0410".into();
+        snapshot
+            .profile_latencies
+            .insert("Узел 🌍".into(), Some(42));
+        server.broadcast(&snapshot);
+
+        let mut baseline = String::new();
+        utf8.read_line(&mut baseline).unwrap();
+        assert!(baseline.is_ascii());
+        assert!(!baseline.contains("snapshot_encoding"));
+        baseline.clear();
+        utf8.read_line(&mut baseline).unwrap();
+        assert!(baseline.contains("Привет 👋"));
+        line.clear();
+        ascii.read_line(&mut line).unwrap();
+        assert!(line.is_ascii());
+        assert!(line.contains(r"\ud83d\udc4b"));
+        let mut decoded: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let encoding = decoded.as_object_mut().unwrap().remove("snapshot_encoding");
+        assert_eq!(encoding.unwrap(), "ascii");
+        assert_eq!(
+            decoded,
+            serde_json::from_str::<serde_json::Value>(&baseline).unwrap()
+        );
+        cleanup_socket();
     }
 
     #[test]
