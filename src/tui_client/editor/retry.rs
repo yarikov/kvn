@@ -13,6 +13,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 
 use crate::config::profile::IconSet;
+use crate::config::repair::ConfigIssue;
 use crate::tui_client::input::{self, InputEvent, PausedInputReader};
 
 pub(super) fn retry_edit(message: &str, icon_set: IconSet) -> Result<bool> {
@@ -56,7 +57,7 @@ pub(super) fn read_retry_prompt(
     let mut reader = PausedInputReader::new()?;
     let mut prompt = RetryPrompt::default();
     loop {
-        terminal.draw(|frame| prompt.draw(frame, message, "edit file", icon_set))?;
+        terminal.draw(|frame| prompt.draw(frame, message, icon_set))?;
         let Some(events) = reader.read_events()? else {
             return Ok(false);
         };
@@ -88,6 +89,7 @@ fn finish_prompt(result: Result<bool>, failures: Vec<String>) -> Result<bool> {
 pub(in crate::tui_client) struct RetryPrompt {
     scroll: u16,
     scroll_limit: u16,
+    retry_migration: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -98,6 +100,13 @@ pub(in crate::tui_client) enum PromptAction {
 }
 
 impl RetryPrompt {
+    pub(in crate::tui_client) fn for_config_issue(issue: &ConfigIssue) -> Self {
+        Self {
+            retry_migration: issue.retry_migration,
+            ..Self::default()
+        }
+    }
+
     pub(in crate::tui_client) fn handle(&mut self, event: &InputEvent) -> Option<PromptAction> {
         let InputEvent::Key(key) = event else {
             return None;
@@ -108,7 +117,8 @@ impl RetryPrompt {
         match key.code {
             KeyCode::Char('G') => self.scroll = self.scroll_limit,
             _ if !key.modifiers.is_empty() => return None,
-            KeyCode::Enter => return Some(PromptAction::Continue),
+            KeyCode::Char('e') if !self.retry_migration => return Some(PromptAction::Continue),
+            KeyCode::Enter if self.retry_migration => return Some(PromptAction::Continue),
             KeyCode::Char('q') | KeyCode::Esc => return Some(PromptAction::Cancel),
             KeyCode::Backspace => return Some(PromptAction::Back),
             KeyCode::Char('j') | KeyCode::Down => {
@@ -125,7 +135,6 @@ impl RetryPrompt {
         &mut self,
         frame: &mut Frame,
         message: &str,
-        action: &str,
         icon_set: IconSet,
     ) {
         let [body, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(2)])
@@ -141,7 +150,12 @@ impl RetryPrompt {
         self.scroll = self.scroll.min(self.scroll_limit);
         frame.render_widget(paragraph.scroll((self.scroll, 0)), body);
         let icons = crate::ui::icons::icons(icon_set);
-        let mut hint = format!("{} {action} · q/{} cancel", icons.enter, icons.esc);
+        let action = if self.retry_migration {
+            format!("{} retry migration", icons.enter)
+        } else {
+            "e edit file".into()
+        };
+        let mut hint = format!("{action} · q/{} cancel", icons.esc);
         if self.scroll_limit > 0 {
             hint.push_str("\nj/k ↑/↓ scroll · g/G start/end");
         }
@@ -160,7 +174,8 @@ mod tests {
     #[test]
     fn retry_keys_act_without_confirmation() {
         for (code, expected) in [
-            (KeyCode::Enter, Some(PromptAction::Continue)),
+            (KeyCode::Char('e'), Some(PromptAction::Continue)),
+            (KeyCode::Enter, None),
             (KeyCode::Char('q'), Some(PromptAction::Cancel)),
             (KeyCode::Esc, Some(PromptAction::Cancel)),
             (KeyCode::Backspace, Some(PromptAction::Back)),
@@ -177,9 +192,25 @@ mod tests {
     }
 
     #[test]
+    fn migration_prompt_uses_enter_to_retry() {
+        let mut prompt = RetryPrompt {
+            retry_migration: true,
+            ..RetryPrompt::default()
+        };
+        assert_eq!(
+            prompt.handle(&InputEvent::Key(KeyEvent::from(KeyCode::Enter))),
+            Some(PromptAction::Continue),
+        );
+        assert_eq!(
+            prompt.handle(&InputEvent::Key(KeyEvent::from(KeyCode::Char('e')))),
+            None,
+        );
+    }
+
+    #[test]
     fn retry_ignores_modified_keys_releases_repeats_paste_and_mouse() {
         for code in [
-            KeyCode::Enter,
+            KeyCode::Char('e'),
             KeyCode::Char('q'),
             KeyCode::Esc,
             KeyCode::Backspace,
@@ -232,8 +263,8 @@ mod tests {
     #[test]
     fn scrolling_keys_move_within_message_bounds() {
         let mut prompt = RetryPrompt {
-            scroll: 0,
             scroll_limit: 25,
+            ..RetryPrompt::default()
         };
         for (code, expected) in [
             (KeyCode::Char('k'), 0),
@@ -268,12 +299,12 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(64, 12)).unwrap();
         let mut prompt = RetryPrompt::default();
         terminal
-            .draw(|frame| prompt.draw(frame, &message, "edit file", IconSet::Unicode))
+            .draw(|frame| prompt.draw(frame, &message, IconSet::Unicode))
             .unwrap();
         let top = buffer_to_styled_string(terminal.backend().buffer());
         prompt.handle(&InputEvent::Key(KeyEvent::from(KeyCode::Char('G'))));
         terminal
-            .draw(|frame| prompt.draw(frame, &message, "edit file", IconSet::Unicode))
+            .draw(|frame| prompt.draw(frame, &message, IconSet::Unicode))
             .unwrap();
         let bottom = buffer_to_styled_string(terminal.backend().buffer());
         insta::assert_snapshot!(format!("TOP\n{top}\nBOTTOM\n{bottom}"));
@@ -288,7 +319,6 @@ mod tests {
                 RetryPrompt::default().draw(
                     frame,
                     "Conflicts at settings.theme. Keep the desired values and remove the conflict markers.",
-                    "edit file",
                     IconSet::Nerd,
                 )
             })

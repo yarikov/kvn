@@ -28,7 +28,7 @@ confirm saving it. For JSON or validation errors, a temporary screen shows the
 current problems, replacing any previous error. A JSON syntax error is reported
 alone; every other problem — a missing field, a wrong type, an unknown key, an
 invalid value — is listed with its line number, in file order.
-Press Enter to reopen the same file at the first reported line, or press `q`
+Press `e` to reopen the same file at the first reported line, or press `q`
 or Esc to cancel editing. Press `q` or Esc again to close the TUI. Scroll long
 messages with `j`/`k`, Up/Down, or `g`/`G` (start/end). The action
 keys remain visible while scrolling.
@@ -46,7 +46,7 @@ it is rejected.
 
 Independent changes made while the editor was open are merged automatically.
 If the same values changed on both sides, kvn shows the conflicting fields and
-asks whether to continue editing or cancel. Press Enter to reopen the file with
+asks whether to continue editing or cancel. Press `e` to reopen the file with
 `<<<<<<< YOUR EDIT`, `=======`, and `>>>>>>> CURRENT` markers. Keep the desired
 values, remove all markers, then save and exit the editor again. Conflicts
 involving deletion or array order show the whole enclosing object or array.
@@ -69,7 +69,7 @@ replace a valid configuration with a partial file.
 
 When kvn finds an invalid config at startup, the TUI shows the first affected
 file in this order: `settings.json`, `routing.json`, `profiles.json`. Press
-Enter to edit a private copy at the first reported line. After a successful
+`e` to edit a private copy at the first reported line. After a successful
 save, kvn archives the original in `~/.config/kvn-tui/recovery/` and checks
 again. Backspace, `q`, or Esc dismisses the repair screen. Press Enter to
 reopen it. To close the TUI, press `q` or Esc twice.

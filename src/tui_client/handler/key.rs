@@ -11,7 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::model::{MainPaneFocus, Overlay, SettingsMenuPage};
 use crate::app::msg::IpcCommand;
-use crate::tui_client::editor::retry::PromptAction;
+use crate::tui_client::editor::retry::{PromptAction, RetryPrompt};
 
 use super::{ClientLoop, Flow};
 
@@ -48,7 +48,7 @@ pub(super) fn handle(state: &mut ClientLoop, key: KeyEvent) -> Result<Flow> {
             return Ok(Flow::Continue);
         }
         if key.modifiers.is_empty() && matches!(key.code, KeyCode::Enter | KeyCode::Char('r')) {
-            state.config_prompt = Some(Default::default());
+            state.config_prompt = Some(RetryPrompt::for_config_issue(issue));
             state.needs_redraw = true;
             return Ok(Flow::Continue);
         }

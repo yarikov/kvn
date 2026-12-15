@@ -12,7 +12,7 @@ TOP
  profiles[profile-10].name, profiles[profile-11].name,          
  profiles[profile-12].name, profiles[profile-13].name,          
  profiles[profile-14].name, profiles[profile-15].name,          
- ↵ edit file · q/Esc cancel                                     
+ e edit file · q/Esc cancel                                     
  j/k ↑/↓ scroll · g/G start/end                                 
                                                                 
 [64x12]
@@ -40,7 +40,7 @@ BOTTOM
  profiles[profile-38].name, profiles[profile-39].name,          
  profiles[profile-40].name. Keep the desired values and remove  
  the conflict markers.                                          
- ↵ edit file · q/Esc cancel                                     
+ e edit file · q/Esc cancel                                     
  j/k ↑/↓ scroll · g/G start/end                                 
                                                                 
 [64x12]

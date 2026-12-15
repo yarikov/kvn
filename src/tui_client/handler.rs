@@ -79,7 +79,10 @@ impl<'a> ClientLoop<'a> {
     ) -> Result<Self> {
         let pane_focus = model.main_pane_focus;
         let toast = ToastState::new(model.status_revision);
-        let config_prompt = model.config_issue.as_ref().map(|_| RetryPrompt::default());
+        let config_prompt = model
+            .config_issue
+            .as_ref()
+            .map(RetryPrompt::for_config_issue);
         let mut state = Self {
             terminal,
             model,
@@ -184,7 +187,7 @@ impl<'a> ClientLoop<'a> {
             self.config_prompt = snapshot
                 .config_issue
                 .as_ref()
-                .map(|_| RetryPrompt::default());
+                .map(RetryPrompt::for_config_issue);
             self.config_repair_failure = None;
         }
         let response_to = snapshot.response_to;
@@ -311,14 +314,9 @@ impl<'a> ClientLoop<'a> {
                 message.push_str("\n\n");
                 message.push_str(failure);
             }
-            let action = if issue.retry_migration {
-                "retry migration"
-            } else {
-                "edit file"
-            };
             let icon_set = self.model.icon_set();
             self.terminal
-                .draw(|frame| prompt.draw(frame, &message, action, icon_set))?;
+                .draw(|frame| prompt.draw(frame, &message, icon_set))?;
             return Ok(());
         }
         let area = self.terminal_area()?;

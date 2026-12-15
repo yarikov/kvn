@@ -101,7 +101,7 @@ This guide extends the root [`AGENTS.md`](../../AGENTS.md), whose rules apply he
 - kvn reports the first invalid file in this order: `settings.json`,
   `routing.json`, `profiles.json`. The daemon blocks connection attempts
   until all three load successfully. The TUI opens a scrollable error screen
-  for that file. Enter opens a private copy of its current bytes at the first
+  for that file. `e` opens a private copy of its current bytes at the first
   diagnostic line. On save, the daemon validates the edit, archives the
   original and replaces the file only if its revision still matches. A
   settings repair checks the HWID against subscriptions from the current
@@ -187,9 +187,8 @@ This guide extends the root [`AGENTS.md`](../../AGENTS.md), whose rules apply he
   informational client-local toast.
 - Terminal input uses unbuffered descriptor reads. The paused event reader
   discards partial decoding state. Retry prompts use the shared decoder in raw
-  mode and discard pending input on entry and exit. Enter continues editing;
-  q or Esc cancels immediately, without an answer line. Paste and unrelated
-  input are ignored.
+  mode and discard pending input on entry and exit. Press `e` to continue
+  editing or press `q` or Esc to cancel. Paste and unrelated input are ignored.
 - Each retry prompt shows only the current issue on a temporary alternate
   screen, preserving terminal history. Long messages scroll with j/k, arrows,
   or g/G; the action footer remains visible.

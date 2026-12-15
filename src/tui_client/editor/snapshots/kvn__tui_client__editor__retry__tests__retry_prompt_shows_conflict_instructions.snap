@@ -34,7 +34,7 @@ expression: buffer_to_styled_string(terminal.backend().buffer())
                                                                                                                  
                                                                                                                  
                                                                                                                  
- 󰌑 edit file · q/󱊷 cancel                                                                                        
+ e edit file · q/󱊷 cancel                                                                                        
                                                                                                                  
                                                                                                                  
 [113x35]
