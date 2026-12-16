@@ -268,7 +268,7 @@ mod tests {
         for value in 0..4 {
             preserve(RecoveryKind::Conflict, format!("value-{value}").as_bytes()).unwrap();
         }
-        let dir = root.path().join("kvn-tui/recovery");
+        let dir = root.path().join("kvn/recovery");
         let files = managed_files(&dir, RecoveryKind::Conflict).unwrap();
         assert_eq!(files.len(), 3);
         assert!(
@@ -286,7 +286,7 @@ mod tests {
                 preserve(kind, format!("{kind:?}-{value}").as_bytes()).unwrap();
             }
         }
-        let dir = root.path().join("kvn-tui/recovery");
+        let dir = root.path().join("kvn/recovery");
         for kind in RecoveryKind::ALL {
             assert_eq!(managed_files(&dir, kind).unwrap().len(), 3);
         }
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn refreshed_duplicate_is_not_removed_by_retention() {
         let (_guard, _env, root) = setup();
-        let config_dir = root.path().join("kvn-tui");
+        let config_dir = root.path().join("kvn");
         let profiles_path = config_dir.join("profiles.json");
         let dir = recovery_dir(&profiles_path).unwrap();
         let ids = [
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn maintain_does_not_touch_sidecars_outside_recovery_directory() {
         let (_guard, _env, root) = setup();
-        let config_dir = root.path().join("kvn-tui");
+        let config_dir = root.path().join("kvn");
         fs::create_dir_all(&config_dir).unwrap();
         let id = "741f491f-f801-4218-a80a-679db1ee9b9a";
         let conflict = config_dir.join(format!("profiles.json.conflict-20260903T000000-{id}"));
@@ -350,7 +350,7 @@ mod tests {
     fn recovery_directory_is_private() {
         let (_guard, _env, root) = setup();
         preserve(RecoveryKind::Archive, b"secret").unwrap();
-        let dir = root.path().join("kvn-tui/recovery");
+        let dir = root.path().join("kvn/recovery");
         assert_eq!(
             fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
             0o700

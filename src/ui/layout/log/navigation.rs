@@ -272,8 +272,9 @@ impl LogSelection {
         }
         let (start, end) = self.bounds();
         let mut output = String::new();
-        for row_index in start.row..=end.row {
-            let row = &self.viewport.rows[row_index];
+        let rows = &self.viewport.rows[start.row..=end.row];
+        for (offset, row) in rows.iter().enumerate() {
+            let row_index = start.row + offset;
             let from = if row_index == start.row {
                 start.column
             } else {

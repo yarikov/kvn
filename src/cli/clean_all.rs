@@ -6,13 +6,13 @@ use std::time::Instant;
 
 use super::{
     SNAPSHOT_TIMEOUT, clean_killswitch, clean_polkit, confirm, run_embedded_script_command,
-    sudo_user_socket_path,
+    sudo_user_runtime_root,
 };
 use crate::app::msg::IpcCommand;
 use crate::ipc::IpcClient;
 
 const INTEGRATION_STATE_DIR: &str = "/var/lib/kvn";
-const OMARCHY_BACKUP_MARKER: &str = ".bak.before-kvn-tui";
+const OMARCHY_BACKUP_MARKER: &str = ".bak.before-kvn";
 
 const OMARCHY_ARTIFACTS: [&str; 5] = [
     ".config/omarchy/plugins/yarikov.omakvn",
@@ -27,8 +27,14 @@ const OMARCHY_EDITED_FILES: [(&str, &[&str]); 3] = [
         ".config/omarchy/shell.json",
         &["\"yarikov.omakvn\"", "\"kvn-tui\"", "\"kvn.tui\""],
     ),
-    (".config/hypr/bindings.lua", &["-- kvn-tui "]),
-    (".config/hypr/hyprland.lua", &["-- kvn-tui "]),
+    (
+        ".config/hypr/bindings.lua",
+        &["-- kvn keybinding:", "-- kvn-tui keybinding:"],
+    ),
+    (
+        ".config/hypr/hyprland.lua",
+        &["-- kvn window rule:", "-- kvn-tui window rule:"],
+    ),
 ];
 
 const OMARCHY_BACKUP_DIRS: [&str; 6] = [
@@ -129,12 +135,24 @@ fn lookup_user(name: &str) -> Result<InvokingUser> {
 fn user_footprint(home: &Path, uid: u32) -> Vec<PathBuf> {
     let runtime = PathBuf::from(format!("/run/user/{uid}"));
     vec![
+        home.join(".config/kvn"),
         home.join(".config/kvn-tui"),
         home.join(".local/state/kvn"),
         runtime.join("kvn-tui"),
         runtime.join("kvn"),
         runtime.join("kvn-tui.sock"),
     ]
+}
+
+fn is_omarchy_backup(name: &str) -> bool {
+    let Some((_, suffix)) = name.rsplit_once(OMARCHY_BACKUP_MARKER) else {
+        return false;
+    };
+    let suffix = suffix.strip_prefix("-tui").unwrap_or(suffix);
+    suffix.is_empty()
+        || suffix.strip_prefix('.').is_some_and(|timestamp| {
+            timestamp.len() == 14 && timestamp.bytes().all(|b| b.is_ascii_digit())
+        })
 }
 
 fn has_omarchy_integration(home: &Path) -> bool {
@@ -147,12 +165,9 @@ fn has_omarchy_integration(home: &Path) -> bool {
     });
     let backup_present = OMARCHY_BACKUP_DIRS.iter().any(|dir| {
         std::fs::read_dir(home.join(dir)).is_ok_and(|entries| {
-            entries.filter_map(Result::ok).any(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .contains(OMARCHY_BACKUP_MARKER)
-            })
+            entries
+                .filter_map(Result::ok)
+                .any(|entry| is_omarchy_backup(&entry.file_name().to_string_lossy()))
         })
     });
     artifact_exists || edit_present || backup_present
@@ -188,20 +203,20 @@ fn confirm_clean_all(user: &InvokingUser, omarchy: bool, footprint: &[PathBuf]) 
 }
 
 fn stop_daemon(uid: u32) -> Result<()> {
-    let Some(socket) = sudo_user_socket_path(Some(&uid.to_string())) else {
+    let Some(runtime) = sudo_user_runtime_root(Some(&uid.to_string())) else {
         return Ok(());
     };
-    let Ok(mut client) = IpcClient::connect_at(&socket) else {
+    let Ok(mut client) = IpcClient::connect_in(&runtime) else {
         return Ok(());
     };
     client
         .send(&IpcCommand::Quit)
         .context("failed to ask the kvn daemon to stop")?;
     let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
-    while IpcClient::connect_at(&socket).is_ok() {
+    while IpcClient::connect_in(&runtime).is_ok() {
         anyhow::ensure!(
             Instant::now() < deadline,
-            "the kvn daemon did not stop; run `systemctl --user stop kvn-tui.service` and retry"
+            "the kvn daemon did not stop; run `systemctl --user stop kvn.service` and retry"
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -297,6 +312,7 @@ mod tests {
         assert_eq!(
             user_footprint(Path::new("/home/alice"), 1000),
             [
+                "/home/alice/.config/kvn",
                 "/home/alice/.config/kvn-tui",
                 "/home/alice/.local/state/kvn",
                 "/run/user/1000/kvn-tui",
@@ -326,7 +342,7 @@ mod tests {
 
     #[test]
     fn omarchy_integration_is_detected_from_any_trace_setup_leaves() {
-        let traces: [(&str, &str); 6] = [
+        let traces = [
             (".config/omarchy/plugins/yarikov.omakvn/manifest.json", "{}"),
             (".local/bin/omarchy-launch-kvn-tui", ""),
             (".local/share/applications/kvn.desktop", ""),
@@ -335,8 +351,16 @@ mod tests {
                 r#"{"bar":{"layout":{"right":[{"id":"yarikov.omakvn"}]}}}"#,
             ),
             (
+                ".config/hypr/bindings.lua",
+                "-- kvn keybinding: begin\n-- kvn keybinding: end\n",
+            ),
+            (
                 ".config/hypr/hyprland.lua",
                 "-- kvn-tui window rule: begin\n-- kvn-tui window rule: end\n",
+            ),
+            (
+                ".config/hypr/bindings.lua.bak.before-kvn.20260821143012",
+                "",
             ),
             (
                 ".config/hypr/bindings.lua.bak.before-kvn-tui.20260821143012",
@@ -348,6 +372,7 @@ mod tests {
             let omarchy = home.path().join(".config/omarchy");
             fs::create_dir_all(&omarchy).unwrap();
             fs::write(omarchy.join("shell.json"), r#"{"bar":{}}"#).unwrap();
+            fs::write(omarchy.join("shell.json.bak.before-kvn.notes"), "").unwrap();
             assert!(!has_omarchy_integration(home.path()));
 
             let trace = home.path().join(path);

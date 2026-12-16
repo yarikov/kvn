@@ -92,7 +92,7 @@ mod tests {
     fn schedule_reset_clears_the_model_retry_state() {
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+        let _state = crate::test_helpers::EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let mut model = crate::test_helpers::model_with_profiles(vec![]);
         model.routing.add_region_modes(GeoRegion::Ru);
         model.config.settings.geo_routing.auto_update = GeoAutoUpdate::Off;
@@ -122,7 +122,7 @@ mod tests {
     fn schedule_reset_advances_the_model_schedule_epoch() {
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+        let _state = crate::test_helpers::EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let mut model = crate::test_helpers::model_with_profiles(vec![]);
         model.routing.add_region_modes(GeoRegion::Ru);
         let before = model.geo_schedule_epoch;
@@ -141,7 +141,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+        let _state = crate::test_helpers::EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let geo_dir = crate::paths::geo_dir();
         std::fs::create_dir_all(&geo_dir).unwrap();
         std::fs::set_permissions(&geo_dir, std::fs::Permissions::from_mode(0o500)).unwrap();

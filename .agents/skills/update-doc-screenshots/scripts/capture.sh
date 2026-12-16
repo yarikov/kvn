@@ -125,7 +125,7 @@ freeze_clock() {
 
 restore_clock() {
   $clock_format_changed || return 0
-  local restore_tmp="$shell_config.kvn-tui-screenshot.$$"
+  local restore_tmp="$shell_config.kvn-screenshot.$$"
   if ! cp -- "$shell_config_backup" "$restore_tmp"; then
     echo "failed to prepare Omarchy shell config restore" >&2
     return 1
@@ -164,17 +164,20 @@ windows_stashed=true
 focus_workspace 1
 
 launch_preview() {
-  local theme=$1 address= dimensions=
+  local theme=$1 address= dimensions= app_id=yarikov.kvn
   preview_address=
   hyprctl clients -j | jq -r '.[].address' >"$tmp_dir/addresses-before-preview"
-  env -u NO_COLOR omarchy-launch-tui --app-id=org.omarchy.kvn-tui "$repo_dir/target/release/kvn" docs-preview --theme "$theme" >/dev/null 2>&1 &
+  env -u NO_COLOR omarchy-launch-tui --app-id="$app_id" "$repo_dir/target/release/kvn" docs-preview --theme "$theme" >/dev/null 2>&1 &
   for _ in {1..100}; do
     while IFS= read -r address; do
       if ! rg -Fxq "$address" "$tmp_dir/addresses-before-preview"; then preview_address=$address; break 2; fi
-    done < <(hyprctl clients -j | jq -r '.[] | select(.class == "org.omarchy.kvn-tui") | .address')
+    done < <(hyprctl clients -j | jq -r --arg app_id "$app_id" '.[] | select(.class == $app_id) | .address')
     sleep 0.1
   done
   [[ -n $preview_address ]] || { echo "preview window did not appear" >&2; exit 1; }
+  dispatch "hl.dsp.window.float({ window = \"address:$preview_address\", action = \"on\" })"
+  dispatch "hl.dsp.window.resize({ window = \"address:$preview_address\", x = 875, y = 600, relative = false })"
+  dispatch "hl.dsp.window.center({ window = \"address:$preview_address\" })"
   for _ in {1..30}; do
     dimensions=$(hyprctl clients -j | jq -r --arg address "$preview_address" '.[] | select(.address == $address) | "\(.size[0])x\(.size[1])"')
     [[ $dimensions == 875x600 ]] && break

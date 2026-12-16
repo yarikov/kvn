@@ -3037,7 +3037,7 @@ mod tests {
             config["experimental"]["cache_file"]["path"],
             state
                 .path()
-                .join("kvn/singbox-cache.db")
+                .join("kvn/sing-box-cache.db")
                 .to_string_lossy()
                 .as_ref()
         );

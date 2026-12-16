@@ -35,8 +35,6 @@ use tracing_subscriber::{
     EnvFilter, filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt,
 };
 
-use crate::paths::ensure_config_dirs;
-
 fn main() -> Result<()> {
     let args = std::env::args_os().collect::<Vec<_>>();
     cli::warn_if_legacy_invocation(&args);
@@ -47,14 +45,12 @@ fn main() -> Result<()> {
     }
 
     if cli.daemon {
-        initialize_logging()?;
         daemon::start()?;
     } else {
-        initialize_logging()?;
         if !ipc::is_daemon_running() {
             start_daemon()?;
             if !ipc::wait_for_daemon(std::time::Duration::from_millis(2000)) {
-                anyhow::bail!("daemon failed to start within 2s");
+                anyhow::bail!("daemon failed to start within 2s; run `kvn doctor`");
             }
         }
         tui_client::run()?;
@@ -63,10 +59,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn initialize_logging() -> Result<()> {
-    ensure_config_dirs()?;
-    // NOTE: read-only on purpose: an older daemon may still be serving the active
-    // VPN from this profiles.json while a newer client starts.
+fn initialize_logging() {
     let cfg = crate::config::load_config_read_only().config;
     let (subscriber, invalid_level) = logging_subscriber(&cfg.settings.logs.level);
     subscriber.init();
@@ -76,7 +69,6 @@ fn initialize_logging() -> Result<()> {
             invalid
         );
     }
-    Ok(())
 }
 
 fn logging_subscriber(configured_level: &str) -> (impl Subscriber + Send + Sync, Option<&str>) {

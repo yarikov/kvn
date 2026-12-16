@@ -12,9 +12,10 @@ The Arch package installs:
 |------|------|---------|
 | `/usr/bin/kvn` | `0755` | Application binary |
 | `/usr/bin/kvn-tui` | symlink | Legacy command pointing to `kvn` |
-| `/usr/lib/systemd/user/kvn-tui.service` | `0644` | Per-user daemon service |
+| `/usr/lib/systemd/user/kvn.service` | `0644` | Per-user daemon service |
+| `/usr/lib/systemd/user/kvn-tui.service` | symlink | Compatibility alias for `kvn.service` |
 | `/var/lib/kvn/` | `0755` | Created by the install scriptlet; marks an earlier installation and holds the integration stamps |
-| `/usr/share/libalpm/hooks/kvn-tui-sing-box-capabilities.hook` | `0644` | Restores sing-box capabilities after package updates |
+| `/usr/share/libalpm/hooks/kvn-sing-box-capabilities.hook` | `0644` | Restores sing-box capabilities after package updates |
 | `/usr/share/licenses/kvn/LICENSE` | `0644` | MIT license for the source package |
 | `/usr/share/licenses/kvn-bin/LICENSE` | `0644` | MIT license for the binary package |
 | `/usr/share/licenses/kvn-tui-bin/LICENSE` | `0644` | MIT license for the legacy binary package |
@@ -35,13 +36,13 @@ suggests running `kvn doctor`.
 Enable the daemon as your regular user:
 
 ```bash
-systemctl --user enable --now kvn-tui.service
+systemctl --user enable --now kvn.service
 ```
 
 Before removing the package, stop and disable the service:
 
 ```bash
-systemctl --user disable --now kvn-tui.service
+systemctl --user disable --now kvn.service
 ```
 
 Removing the package removes the ALPM hook but does not remove
@@ -170,6 +171,12 @@ switch in kvn settings immediately. Otherwise it does so on its next start.
 
 ## Upgrading from kvn-tui
 
+Arch reloads user managers after the package transaction. On its first start
+the new daemon replaces the old package's `default.target.wants/kvn-tui.service`
+link with one pointing directly to `/usr/lib/systemd/user/kvn.service`.
+It leaves disabled autostart and custom links alone. No manual enable or reload
+is needed. See [the upgrade guide](upgrading.md#v0400) for user data migration.
+
 The package runs `kvn refresh` to migrate installed integrations. When only
 one integration uses `kvn-tui`, kvn renames the group and keeps its members
 and numeric ID. Polkit uses `kvn-sbx` and the kill switch uses `kvn-killswitch`.
@@ -271,7 +278,7 @@ reference it. Update custom shortcuts that reference the old launcher separately
 - `~/.config/omarchy/plugins/yarikov.omakvn/` — a Git-managed checkout of the
   standalone [omakvn](https://github.com/yarikov/omakvn) Quickshell plugin.
   The widget connects to the daemon's Unix socket
-  (`$XDG_RUNTIME_DIR/kvn-tui.sock`) and exchanges NDJSON: snapshots in,
+  (`$XDG_RUNTIME_DIR/kvn/daemon.sock`, with `$XDG_RUNTIME_DIR/kvn-tui.sock` as a fallback) and exchanges NDJSON: snapshots in,
   semantic commands (`ConnectProfile`, `Disconnect`, `SetRoutingMode`,
   `SetKillSwitch`, `SetAutoConnect`) out. Running setup again updates the
   official Git checkout. If the path contains anything else, setup removes
@@ -287,7 +294,9 @@ reference it. Update custom shortcuts that reference the old launcher separately
   `jq` must be installed;
 - `~/.config/hypr/bindings.lua` and `~/.config/hypr/hyprland.lua` — optional
   launcher binding and removal of the legacy managed floating rule for
-  `org.omarchy.kvn-tui`. Setup and cleanup follow symlinks and edit their
+  `org.omarchy.kvn-tui`. Running `kvn setup --omarchy` again updates
+  `-- kvn-tui keybinding` markers to `-- kvn keybinding` and keeps the
+  selected shortcut. Setup and cleanup follow symlinks and edit their
   targets. Both commands warn and skip a config if
   they cannot read it or lack write access to the file or a directory needed
   for the edit. If the `~/.config/hypr` directory is itself an unresolvable
@@ -322,10 +331,11 @@ Hyprland reports new configuration errors.
 Changed configuration files receive timestamped backups such as:
 
 ```text
-bindings.lua.bak.before-kvn-tui.20260821143012
+bindings.lua.bak.before-kvn.20260821143012
 ```
 
-At most five kvn backups are retained for each file. After confirming the
+Setup keeps up to five backups per file, counting older
+`.bak.before-kvn-tui` copies toward the same limit. After confirming the
 active configuration no longer needs them, delete only the backups created by
 kvn, including those left by earlier Omarchy 3 installations, with:
 
@@ -345,10 +355,10 @@ kvn clean --omarchy
 It removes the `yarikov.omakvn` plugin (through `omarchy plugin remove`, or
 directly when no live Omarchy Shell answers and the directory is an omakvn
 checkout), drops the kvn widget from `~/.config/omarchy/shell.json`, deletes the
-`-- kvn-tui keybinding` block from `~/.config/hypr/bindings.lua` and the
-`-- kvn-tui window rule` block from `~/.config/hypr/hyprland.lua`, removes the
-legacy launcher, the Apps entries and the legacy icon, and then
-deletes the backups as `--omarchy-backups` does:
+`-- kvn keybinding` block from `~/.config/hypr/bindings.lua` and any managed
+window rule from `~/.config/hypr/hyprland.lua`. Cleanup also recognizes the
+old `-- kvn-tui` markers. It removes the legacy launcher, the Apps entries
+and the legacy icon, then deletes the backups as `--omarchy-backups` does:
 
 ```text
 ~/.local/bin/omarchy-launch-kvn-tui
@@ -374,7 +384,7 @@ uses kvn, and it cannot be combined with the other `clean` options. In order,
 it:
 
 1. Stops that user's kvn daemon and its sing-box process. The
-   `kvn-tui.service` user unit stays enabled.
+   `kvn.service` user unit stays enabled.
 2. Removes the kill switch and then the polkit rule, exactly as
    `clean --killswitch` and `clean --polkit` do, including both integration
    groups and the `/var/lib/kvn` stamps.
@@ -385,11 +395,12 @@ it:
 4. Permanently deletes the user's kvn files:
 
    ```text
-   ~/.config/kvn-tui/          profiles, settings, rule-sets, logs, state, recovery copies
-   ~/.local/state/kvn/         first-run tour, support prompt, sing-box cache
-   /run/user/$UID/kvn-tui/     temporary sing-box and latency-test configurations
-   /run/user/$UID/kvn/         daemon lock, state.json, editor JSON Schema
-   /run/user/$UID/kvn-tui.sock daemon socket
+   ~/.config/kvn/              profiles, settings, routing, recovery copies
+   ~/.local/state/kvn/         logs, geo, first-run tour, support prompt, sing-box cache
+   /run/user/$UID/kvn/         socket, lock, state.json, temporary configs and editor files
+   ~/.config/kvn-tui/          remaining legacy files
+   /run/user/$UID/kvn-tui/     legacy temporary files
+   /run/user/$UID/kvn-tui.sock legacy daemon socket
    ```
 
 Symbolic links are removed without following them. Because `sudo` resets the
@@ -397,11 +408,11 @@ environment, the default XDG locations above are used; a custom
 `XDG_CONFIG_HOME` or `XDG_STATE_HOME` is not honored.
 
 What is left is the package itself and the autostart link of the enabled
-`kvn-tui.service` user unit. If you keep the package, the daemon starts again at
+`kvn.service` user unit. If you keep the package, the daemon starts again at
 your next login and creates a fresh initial configuration and its socket. To
 uninstall, disable the service before removing the package:
 
 ```bash
-systemctl --user disable --now kvn-tui.service
+systemctl --user disable --now kvn.service
 sudo pacman -R kvn-bin   # or kvn, the package built from pkg/arch
 ```

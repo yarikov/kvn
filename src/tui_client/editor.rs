@@ -385,7 +385,7 @@ fn edit_config_file<D: ConfigDocument>(
 }
 
 fn write_editor_schema(file_name: &str, schema: &serde_json::Value) -> Option<String> {
-    let written = crate::paths::ensure_kvn_runtime_dir().and_then(|dir| {
+    let written = crate::paths::ensure_runtime_dir().and_then(|dir| {
         let path = dir.join(file_name);
         crate::atomic_write::write(&path, &serde_json::to_vec_pretty(schema)?)?;
         Ok(path)
@@ -500,7 +500,7 @@ impl ConfigDocument for SettingsDocument {
     const SCHEMA_VERSION: u32 = SETTINGS_SCHEMA_VERSION;
 
     fn snapshot_path() -> Result<PathBuf> {
-        Ok(crate::paths::ensure_kvn_runtime_dir()?
+        Ok(crate::paths::ensure_runtime_dir()?
             .join(format!("settings-edit-{}.json", std::process::id())))
     }
 
@@ -937,7 +937,7 @@ mod tests {
             crate::test_helpers::EnvVarGuard::set("VISUAL", dir.path().join("missing-editor"));
         let error = open_test_profiles_editor().unwrap_err();
         assert!(format!("{error:#}").contains("Failed to launch editor"));
-        assert!(!dir.path().join("kvn-tui/recovery").exists());
+        assert!(!dir.path().join("kvn/recovery").exists());
     }
 
     #[test]
@@ -1011,7 +1011,7 @@ mod tests {
         let message = format!("{error:#}");
         assert!(message.contains("non-zero status"));
         assert!(message.contains("Edited version saved"));
-        let recovery = fs::read_dir(dir.path().join("kvn-tui/recovery"))
+        let recovery = fs::read_dir(dir.path().join("kvn/recovery"))
             .unwrap()
             .next()
             .unwrap()

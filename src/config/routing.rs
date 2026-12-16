@@ -310,7 +310,7 @@ pub struct ModeDefinition {
     pub rules: Vec<ModeRule>,
 }
 
-/// Routing definitions, kept in `~/.config/kvn-tui/routing.json`.
+/// Routing definitions, kept in `~/.config/kvn/routing.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = pin_routing_schema_version)]
@@ -1156,7 +1156,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_created_only_when_asked() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("kvn-tui").join("routing.json");
+        let path = dir.path().join("kvn").join("routing.json");
         let in_use = geo_routing(&[GeoRegion::Ir], Some(json!({ "telegram": "proxy" })));
 
         let shown = load_routing_at(&path, &in_use, false).unwrap();

@@ -1,11 +1,11 @@
 ---
 name: update-doc-screenshots
-description: Refresh kvn-tui's README screenshot and bundled-theme gallery. Use when documentation screenshots or theme previews need to be regenerated; requires a Hyprland Wayland session.
+description: Refresh kvn's README screenshot and bundled-theme gallery. Use when documentation screenshots or theme previews need to be regenerated; requires a Hyprland Wayland session.
 ---
 
 # Update documentation screenshots
 
-Regenerate images from the repository's side-effect-free `docs-preview` command. Never capture the user's normal kvn-tui session or configuration.
+Regenerate images from the repository's side-effect-free `docs-preview` command. Never capture the user's normal kvn session or configuration.
 
 1. Read `AGENTS.md` and preserve unrelated work in target files.
 2. Run `.agents/skills/update-doc-screenshots/scripts/capture.sh --check` (paths below are relative to this skill's directory). `--check` needs only `identify`, `magick`, and `rg`, and verifies that every bundled theme has a gallery image referenced from `docs/themes.md` and that `README.md` references `assets/screenshot.webp`; the capture tools (`hyprctl`, `grim`, `jq`, `wtype`, `omarchy`, …) are checked only by the capture modes.

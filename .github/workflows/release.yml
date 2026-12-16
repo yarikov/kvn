@@ -42,7 +42,8 @@ jobs:
           mkdir -p "$PACKAGE_DIR"
           cp target/release/kvn "$PACKAGE_DIR/"
           ln -s kvn "$PACKAGE_DIR/kvn-tui"
-          cp contrib/kvn-tui.service contrib/kvn-tui-sing-box-capabilities.hook LICENSE "$PACKAGE_DIR/"
+          ln -s kvn.service "$PACKAGE_DIR/kvn-tui.service"
+          cp contrib/kvn.service contrib/kvn-sing-box-capabilities.hook LICENSE "$PACKAGE_DIR/"
           cp assets/icons/{kvn.svg,papercraft.svg.tpl,arcade.svg.tpl} "$PACKAGE_DIR/"
           tar czf "${PACKAGE_DIR}.tar.gz" "$PACKAGE_DIR"
           if [[ "$ARCH" == x86_64 ]]; then
@@ -95,6 +96,15 @@ jobs:
         env:
           OUTPUT: release-notes.md
           GITHUB_REPO: ${{ github.repository }}
+
+      - name: Include upgrade instructions for the transition release
+        if: github.event.workflow_run.head_branch == 'v0.40.0'
+        run: |
+          awk '/^## v0\.40\.0$/ { show=1; next } /^## / { show=0 } show' docs/upgrading.md > upgrade.md
+          test -s upgrade.md
+          sed -i 's|(system-integration.md#|(https://github.com/${{ github.repository }}/blob/v0.40.0/docs/system-integration.md#|g' upgrade.md
+          cat release-notes.md >> upgrade.md
+          mv upgrade.md release-notes.md
 
       - name: Create Release
         uses: softprops/action-gh-release@v3
