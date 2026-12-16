@@ -20,11 +20,29 @@ const BROADCAST_WRITE_TIMEOUT: Duration = Duration::from_millis(200);
 
 pub const IPC_VERSION: u32 = 1;
 
-pub fn socket_path() -> anyhow::Result<std::path::PathBuf> {
-    let dir = dirs::runtime_dir().ok_or_else(|| {
-        anyhow::anyhow!("XDG_RUNTIME_DIR is not set; kvn requires a desktop user session")
-    })?;
-    Ok(dir.join("kvn-tui.sock"))
+const SOCKET: &str = "kvn/daemon.sock";
+const LEGACY_SOCKET: &str = "kvn-tui.sock";
+
+fn socket_path() -> anyhow::Result<std::path::PathBuf> {
+    Ok(crate::paths::runtime_root()?.join(SOCKET))
+}
+
+pub fn reachable_socket() -> anyhow::Result<Option<std::path::PathBuf>> {
+    let root = crate::paths::runtime_root()?;
+    Ok(connect_socket(&root).ok().map(|(_, path)| path))
+}
+
+fn connect_socket(root: &std::path::Path) -> std::io::Result<(UnixStream, std::path::PathBuf)> {
+    let path = root.join(SOCKET);
+    match UnixStream::connect(&path) {
+        Ok(stream) => Ok((stream, path)),
+        Err(error) => {
+            let legacy = root.join(LEGACY_SOCKET);
+            UnixStream::connect(&legacy)
+                .map(|stream| (stream, legacy))
+                .map_err(|_| error)
+        }
+    }
 }
 
 pub fn cleanup_socket() {
@@ -34,7 +52,7 @@ pub fn cleanup_socket() {
 }
 
 pub fn is_daemon_running() -> bool {
-    socket_path().is_ok_and(|path| UnixStream::connect(path).is_ok())
+    matches!(reachable_socket(), Ok(Some(_)))
 }
 
 pub fn wait_for_daemon(timeout: Duration) -> bool {
@@ -105,6 +123,7 @@ fn ascii_snapshot_line(snapshot: &StateSnapshot) -> serde_json::Result<String> {
 
 impl IpcServer {
     pub fn bind(tx: Sender<Msg>) -> anyhow::Result<Self> {
+        crate::paths::ensure_runtime_dir()?;
         let path = socket_path()?;
         if path.exists() {
             if UnixStream::connect(&path).is_ok() {
@@ -251,11 +270,11 @@ pub struct IpcClient {
 
 impl IpcClient {
     pub fn connect() -> anyhow::Result<Self> {
-        Self::connect_at(&socket_path()?)
+        Self::connect_in(&crate::paths::runtime_root()?)
     }
 
-    pub fn connect_at(path: &std::path::Path) -> anyhow::Result<Self> {
-        let stream = UnixStream::connect(path)?;
+    pub fn connect_in(root: &std::path::Path) -> anyhow::Result<Self> {
+        let (stream, _) = connect_socket(root)?;
         stream.set_nonblocking(false)?;
         Ok(Self { stream })
     }
@@ -823,14 +842,26 @@ mod tests {
         let prev = std::env::var_os("XDG_RUNTIME_DIR");
         unsafe { std::env::set_var("XDG_RUNTIME_DIR", tmp.path()) };
         let p = socket_path().unwrap();
-        assert!(p.starts_with(tmp.path()));
-        assert_eq!(p.file_name().unwrap(), "kvn-tui.sock");
+        assert_eq!(p, tmp.path().join("kvn/daemon.sock"));
         unsafe {
             match prev {
                 Some(v) => std::env::set_var("XDG_RUNTIME_DIR", v),
                 None => std::env::remove_var("XDG_RUNTIME_DIR"),
             }
         }
+    }
+
+    #[test]
+    fn clients_prefer_the_new_socket_and_fall_back_after_a_stale_socket() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("kvn")).unwrap();
+        let legacy = root.path().join(LEGACY_SOCKET);
+        let _old = UnixListener::bind(&legacy).unwrap();
+        let current = root.path().join(SOCKET);
+        let new = UnixListener::bind(&current).unwrap();
+        assert_eq!(connect_socket(root.path()).unwrap().1, current);
+        drop(new);
+        assert_eq!(connect_socket(root.path()).unwrap().1, legacy);
     }
 
     #[test]
@@ -912,6 +943,7 @@ mod tests {
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", tmp.path());
+        crate::paths::ensure_runtime_dir().unwrap();
         drop(UnixListener::bind(socket_path().unwrap()).unwrap());
 
         let start = Arc::new(Barrier::new(2));

@@ -1,26 +1,23 @@
+pub(crate) mod migration;
+
 use std::path::PathBuf;
 
 pub fn runtime_dir() -> anyhow::Result<PathBuf> {
-    namespaced_runtime_dir("kvn-tui")
+    Ok(runtime_root()?.join("kvn"))
 }
 
-fn namespaced_runtime_dir(namespace: &str) -> anyhow::Result<PathBuf> {
-    let base = dirs::runtime_dir().ok_or_else(|| {
+pub(crate) fn runtime_root() -> anyhow::Result<PathBuf> {
+    dirs::runtime_dir().ok_or_else(|| {
         anyhow::anyhow!("XDG_RUNTIME_DIR is not set; kvn requires a desktop user session")
-    })?;
-    Ok(base.join(namespace))
+    })
 }
 
 pub fn ensure_runtime_dir() -> anyhow::Result<PathBuf> {
     ensure_private_runtime_dir(runtime_dir()?)
 }
 
-pub(crate) fn ensure_kvn_runtime_dir() -> anyhow::Result<PathBuf> {
-    ensure_private_runtime_dir(namespaced_runtime_dir("kvn")?)
-}
-
 pub(crate) fn daemon_lock_path() -> anyhow::Result<PathBuf> {
-    Ok(ensure_kvn_runtime_dir()?.join("daemon.lock"))
+    Ok(ensure_runtime_dir()?.join("daemon.lock"))
 }
 
 fn ensure_private_runtime_dir(dir: PathBuf) -> anyhow::Result<PathBuf> {
@@ -47,6 +44,10 @@ fn ensure_private_runtime_dir(dir: PathBuf) -> anyhow::Result<PathBuf> {
 }
 
 pub fn config_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("kvn"))
+}
+
+pub(crate) fn legacy_config_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("kvn-tui"))
 }
 
@@ -66,8 +67,10 @@ pub fn onboarding_path() -> Option<PathBuf> {
     state_dir().map(|d| d.join("onboarding.json"))
 }
 
+const SINGBOX_CACHE: &str = "sing-box-cache.db";
+
 pub fn singbox_cache_path() -> Option<PathBuf> {
-    state_dir().map(|d| d.join("singbox-cache.db"))
+    state_dir().map(|d| d.join(SINGBOX_CACHE))
 }
 
 pub fn profiles_path() -> Option<PathBuf> {
@@ -79,19 +82,19 @@ pub fn settings_path() -> Option<PathBuf> {
 }
 
 pub fn singbox_log_path() -> PathBuf {
-    config_dir()
+    state_dir()
         .map(|d| d.join("logs/sing-box.log"))
         .unwrap_or_else(|| PathBuf::from("sing-box.log"))
 }
 
 pub fn app_log_path() -> PathBuf {
-    config_dir()
+    state_dir()
         .map(|d| d.join("logs/app.log"))
         .unwrap_or_else(|| PathBuf::from("app.log"))
 }
 
 pub fn temp_singbox_config_path() -> anyhow::Result<PathBuf> {
-    Ok(runtime_dir()?.join("singbox.json"))
+    Ok(runtime_dir()?.join("sing-box.json"))
 }
 
 pub fn temp_test_config_path(id: &uuid::Uuid) -> anyhow::Result<PathBuf> {
@@ -99,7 +102,7 @@ pub fn temp_test_config_path(id: &uuid::Uuid) -> anyhow::Result<PathBuf> {
 }
 
 pub fn geo_dir() -> PathBuf {
-    config_dir()
+    state_dir()
         .map(|d| d.join("geo"))
         .unwrap_or_else(|| PathBuf::from("./geo"))
 }
@@ -107,15 +110,15 @@ pub fn geo_dir() -> PathBuf {
 const STATE_JSON: &str = "state.json";
 
 pub(crate) fn state_json_path() -> anyhow::Result<PathBuf> {
-    Ok(namespaced_runtime_dir("kvn")?.join(STATE_JSON))
+    Ok(runtime_dir()?.join(STATE_JSON))
 }
 
 pub(crate) fn ensure_state_json_path() -> anyhow::Result<PathBuf> {
-    Ok(ensure_kvn_runtime_dir()?.join(STATE_JSON))
+    Ok(ensure_runtime_dir()?.join(STATE_JSON))
 }
 
 pub(crate) fn legacy_state_json_path() -> Option<PathBuf> {
-    config_dir().map(|d| d.join(STATE_JSON))
+    legacy_config_dir().map(|dir| dir.join(STATE_JSON))
 }
 
 pub fn ensure_config_dirs() -> anyhow::Result<PathBuf> {
@@ -124,8 +127,9 @@ pub fn ensure_config_dirs() -> anyhow::Result<PathBuf> {
 
     let dir = config_dir().context("Failed to determine config directory")?;
     fs::create_dir_all(&dir)?;
-    fs::create_dir_all(dir.join("logs"))?;
-    fs::create_dir_all(dir.join("geo"))?;
+    let state = state_dir().context("Failed to determine state directory")?;
+    fs::create_dir_all(state.join("logs"))?;
+    fs::create_dir_all(state.join("geo"))?;
     Ok(dir)
 }
 
@@ -141,20 +145,20 @@ mod tests {
     }
 
     #[test]
-    fn app_log_path_is_not_empty_and_in_config_dir() {
+    fn app_log_path_is_not_empty_and_in_state_dir() {
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let path = app_log_path();
         assert!(!path.as_os_str().is_empty());
-        assert!(path.starts_with(config_dir().unwrap()));
+        assert!(path.starts_with(state_dir().unwrap()));
     }
 
     #[test]
-    fn temp_singbox_config_path_is_not_empty() {
+    fn temp_singbox_config_uses_the_sing_box_filename() {
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let root = tempfile::tempdir().unwrap();
         let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", root.path());
         let path = temp_singbox_config_path().unwrap();
-        assert!(!path.as_os_str().is_empty());
+        assert_eq!(path, root.path().join("kvn/sing-box.json"));
     }
 
     #[test]
@@ -175,25 +179,10 @@ mod tests {
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let root = tempfile::tempdir().unwrap();
         let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", root.path());
-        let expected = root.path().join("kvn-tui");
+        let expected = root.path().join("kvn");
         std::fs::create_dir(&expected).unwrap();
         std::fs::set_permissions(&expected, std::fs::Permissions::from_mode(0o755)).unwrap();
         let dir = ensure_runtime_dir().unwrap();
-
-        assert_eq!(dir, expected);
-        assert_eq!(
-            std::fs::metadata(dir).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
-    }
-
-    #[test]
-    fn kvn_runtime_directory_is_private() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", root.path());
-        let expected = root.path().join("kvn");
-        let dir = ensure_kvn_runtime_dir().unwrap();
 
         assert_eq!(dir, expected);
         assert_eq!(
@@ -208,7 +197,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let target = tempfile::tempdir().unwrap();
         let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", root.path());
-        std::os::unix::fs::symlink(target.path(), root.path().join("kvn-tui")).unwrap();
+        std::os::unix::fs::symlink(target.path(), root.path().join("kvn")).unwrap();
 
         assert!(ensure_runtime_dir().is_err());
     }

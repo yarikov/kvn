@@ -17,7 +17,7 @@ restarts it and reconnects the current profile; without the TUI, restart it
 yourself:
 
 ```bash
-systemctl --user restart kvn-tui.service
+systemctl --user restart kvn.service
 ```
 
 Until then, `kvn connect`, `kvn toggle` and the other one-shot commands refuse
@@ -25,6 +25,56 @@ to talk to the outdated daemon. Run `kvn doctor` if an upgrade needs
 attention.
 
 ## v0.40.0
+
+After the package update, follow any reboot notice. On its first start the
+daemon moves profiles, settings, routing and recovery copies from
+`~/.config/kvn-tui/` to `~/.config/kvn/`. Logs and downloaded geo rule-sets
+move to `$XDG_STATE_HOME/kvn/` (normally `~/.local/state/kvn/`). Temporary
+files and `daemon.sock` now live under `$XDG_RUNTIME_DIR/kvn/`. Each connection
+generates a fresh `$XDG_RUNTIME_DIR/kvn/sing-box.json`.
+
+The daemon renames `$XDG_STATE_HOME/kvn/singbox-cache.db` to
+`$XDG_STATE_HOME/kvn/sing-box-cache.db` to preserve the fake-IP map.
+If both files exist, it leaves both in place and uses `sing-box-cache.db`.
+
+If autostart was enabled through the old package, the daemon switches the
+link to `kvn.service`. No manual migration, enable or reload is needed.
+Clients can still reach a running daemon through `$XDG_RUNTIME_DIR/kvn-tui.sock`.
+On Omarchy, omakvn 1.3.0 already supports both socket paths and service names.
+Update an older plugin before upgrading kvn.
+
+The old socket fallback, `kvn-tui.service` alias, command, package and release
+archives remain supported for three months from the publication of 0.40.0.
+They are scheduled for removal in 1.0.0.
+
+An empty configuration directory or files with different names are safe.
+The daemon keeps the original access restrictions when merging directories.
+If a configuration file exists in both locations, the daemon stops before
+loading profiles. Run `kvn doctor` to see the paths. Back up both copies,
+move one outside the two directories and start kvn again. The daemon only
+uses a recognized legacy `~/.config/kvn-tui/state.json` for crash recovery.
+It leaves an existing `~/.config/kvn/state.json` alone.
+
+If `~/.config/kvn-tui/profiles.json` is an absolute symlink to
+`~/.config/kvn-tui/work.json`, the daemon makes the link relative before
+moving both files. This applies to links at the top level of the configuration
+directory whose targets move with them. External links stay unchanged.
+
+If `~/.config/kvn-tui` is a symlink to your dotfiles, the daemon renames
+the link to `~/.config/kvn` and copies logs and geo files without moving
+the originals out of your dotfiles. A broken link or an occupied destination
+for the link requires manual resolution.
+
+The daemon merges `logs/` and `geo/` file by file, including across
+filesystems. When a name is taken, it keeps both copies and uses the one
+already in the state directory. A failed transfer leaves the source in place
+and does not prevent other files from moving. Missing rule-sets are
+downloaded again.
+
+The pacman hook that restores sing-box capabilities is now
+`kvn-sing-box-capabilities.hook`. If you overrode or disabled
+`kvn-tui-sing-box-capabilities.hook` in `/etc/pacman.d/hooks/` or another
+custom hook directory, rename your override to match before upgrading.
 
 The package moves existing members of `kvn-tui` to a separate group for
 each installed integration. Polkit uses `kvn-sbx` for DNS management and the
@@ -92,16 +142,16 @@ kept and both services are routed as before. The `service_routes` setting
 leaves `profiles.json`; an older kvn started afterwards routes Steam and
 Telegram by the mode, like any other traffic. If `routing.json` cannot be read,
 kvn reports it and moves the overrides the next time the daemon starts after
-the file is fixed (`systemctl --user restart kvn-tui.service`).
+the file is fixed (`systemctl --user restart kvn.service`).
 
 To keep only the modes of one country — for example, Global and the RU modes
 after `routing.json` received the modes of every region you have used — reset
 the file with the daemon stopped:
 
 ```bash
-systemctl --user stop kvn-tui.service \
+systemctl --user stop kvn.service \
   && kvn config reset --routing ru \
-  && systemctl --user start kvn-tui.service
+  && systemctl --user start kvn.service
 ```
 
 The reset rebuilds `routing.json` as a fresh install creates it, so it

@@ -367,7 +367,7 @@ mod tests {
     fn collect_geo_availability_is_empty_when_no_files() {
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+        let _state = crate::test_helpers::EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let geo = collect_geo_availability(crate::geo::RULE_SETS);
         assert!(geo.rule_sets.is_empty());
     }
@@ -377,7 +377,7 @@ mod tests {
         use crate::route_plan::RoutePlan;
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+        let _state = crate::test_helpers::EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let gm = crate::geo::GeoManager::new().unwrap();
         let bypass_ru = RoutePlan::for_mode("bypass_ru", &RoutingConfig::default());
         let required: Vec<_> = bypass_ru.rule_sets().cloned().collect();

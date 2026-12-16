@@ -113,6 +113,7 @@ fn reset_terminal_colors() {
 
 pub fn run() -> Result<()> {
     let (mut client, initial_snapshot) = connect_to_current_daemon()?;
+    crate::initialize_logging();
 
     let config = crate::config::profile::Config {
         profiles: initial_snapshot.profiles.clone(),
@@ -239,6 +240,7 @@ fn connect_to_current_daemon() -> Result<(IpcClient, crate::app::msg::StateSnaps
             crate::ipc::IPC_VERSION
         );
 
+        crate::paths::migration::Migration::inspect()?;
         reconnect_profile = reconnect_profile_from_snapshot(&value);
 
         if io::stderr().is_terminal() {
@@ -263,7 +265,7 @@ fn connect_to_current_daemon() -> Result<(IpcClient, crate::app::msg::StateSnaps
         crate::start_current_daemon().context("Failed to start updated daemon")?;
         anyhow::ensure!(
             crate::ipc::wait_for_daemon(Duration::from_secs(5)),
-            "updated daemon did not start within 5s"
+            "updated daemon did not start within 5s; run `kvn doctor`"
         );
     }
 

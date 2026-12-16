@@ -28,13 +28,14 @@ update_package() {
     cp "$TMPDIR/PKGBUILD" PKGBUILD
 
     # Copy .install file
-    cp "${SCRIPT_DIR}/kvn-tui.install" kvn-tui.install
+    cp "${SCRIPT_DIR}/kvn.install" kvn.install
 
     # Generate .SRCINFO
     makepkg --printsrcinfo > .SRCINFO
 
     # Commit and push
-    git add PKGBUILD .SRCINFO kvn-tui.install
+    git rm --ignore-unmatch -- kvn-tui.install
+    git add PKGBUILD .SRCINFO kvn.install
     if git diff --cached --quiet; then
         echo "No changes to commit for $package"
         return 0

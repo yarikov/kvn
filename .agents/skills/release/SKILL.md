@@ -1,6 +1,6 @@
 ---
 name: release
-description: 'Release workflow for kvn-tui: bump version in Cargo.toml and PKGBUILD, regenerate Cargo.lock, commit, and tag.'
+description: 'Release workflow for kvn: bump version in Cargo.toml and PKGBUILD, regenerate Cargo.lock, commit, and tag.'
 ---
 
 ### Triggers

@@ -90,7 +90,7 @@ permissions, and removal instructions.
 
 ```bash
 yay -S kvn-bin \
-  && systemctl --user enable --now kvn-tui.service
+  && systemctl --user enable --now kvn.service
 ```
 
 The package pulls in `sing-box` as a dependency and restores the TUN
@@ -299,7 +299,7 @@ their physical US key positions regardless of the active keyboard layout.
 
 ## Configuration
 
-Configuration is stored in `~/.config/kvn-tui/`: profiles and subscriptions in
+Configuration is stored in `~/.config/kvn/`: profiles and subscriptions in
 `profiles.json`, settings in `settings.json`, rule-sets and modes in
 `routing.json`. Press `e` in the Profiles list or on a Settings page to open
 the matching file in the editor.

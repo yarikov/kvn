@@ -17,7 +17,7 @@ export TERM=xterm-256color
 mkdir -p run usr/share/licenses/kvn-tui-bin
 refresh=current
 notice=$(post_install)
-[[ "$notice" == *"reboot once after setup"* && "$notice" != *"reboot before opening"* ]]
+[[ "$notice" == *"systemctl --user enable --now kvn.service"*"reboot once after setup"* && "$notice" != *"reboot before opening"* ]]
 
 for hook in post_install post_upgrade; do
     refresh=migrate
@@ -36,7 +36,7 @@ notice=$(post_upgrade)
 rm run/kvn-sbx-reboot-required
 refresh=current
 notice=$(post_upgrade)
-[[ "$notice" == *"systemctl --user restart"* && "$notice" != *"reboot before opening"* ]]
+[[ "$notice" == *"systemctl --user restart kvn.service"* && "$notice" != *"reboot before opening"* ]]
 refresh=fail
 notice=$(post_upgrade)
 [[ "$notice" == *"kvn doctor"* && "$notice" != *"systemctl --user restart"* ]]

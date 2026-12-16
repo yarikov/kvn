@@ -74,7 +74,7 @@ impl Default for ConnectivityProbeConfig {
     }
 }
 
-const MISSING_HWID: &str = "settings.hwid is missing; stop the daemon (systemctl --user stop kvn-tui.service) and run `kvn config reset --hwid` to create a new one";
+const MISSING_HWID: &str = "settings.hwid is missing; stop the daemon (systemctl --user stop kvn.service) and run `kvn config reset --hwid` to create a new one";
 
 /// Application settings stored in settings.json.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]

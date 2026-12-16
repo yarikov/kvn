@@ -77,7 +77,7 @@ jobs:
             "https://github.com/yarikov/kvn/releases/download/v${VERSION}/checksums.txt"
           bash pkg/aur/render-pkgbuild.sh "$PACKAGE" "$ASSET" "$PKGDESC_SUFFIX" \
             "$VERSION" "$RUNNER_TEMP/checksums.txt" > /tmp/aur/PKGBUILD
-          cp pkg/aur/kvn-tui.install /tmp/aur/kvn-tui.install
+          cp pkg/aur/kvn.install /tmp/aur/kvn.install
 
       - name: Generate .SRCINFO
         run: |
@@ -92,7 +92,8 @@ jobs:
       - name: Commit and push to AUR
         run: |
           cd /tmp/aur
-          git add PKGBUILD .SRCINFO kvn-tui.install
+          git rm --ignore-unmatch -- kvn-tui.install
+          git add PKGBUILD .SRCINFO kvn.install
           if git diff --cached --quiet; then
             echo "No changes to commit"
             exit 0

@@ -3,9 +3,9 @@
 `kvn` keeps its configuration in three files:
 
 ```text
-~/.config/kvn-tui/profiles.json   # profiles and subscriptions
-~/.config/kvn-tui/settings.json   # application settings
-~/.config/kvn-tui/routing.json    # rule-sets and routing modes
+~/.config/kvn/profiles.json   # profiles and subscriptions
+~/.config/kvn/settings.json   # application settings
+~/.config/kvn/routing.json    # rule-sets and routing modes
 ```
 
 This is the default location; `XDG_CONFIG_HOME` is respected when set.
@@ -70,7 +70,7 @@ replace a valid configuration with a partial file.
 When kvn finds an invalid config at startup, the TUI shows the first affected
 file in this order: `settings.json`, `routing.json`, `profiles.json`. Press
 `e` to edit a private copy at the first reported line. After a successful
-save, kvn archives the original in `~/.config/kvn-tui/recovery/` and checks
+save, kvn archives the original in `~/.config/kvn/recovery/` and checks
 again. Backspace, `q`, or Esc dismisses the repair screen. Press Enter to
 reopen it. To close the TUI, press `q` or Esc twice.
 
@@ -365,7 +365,7 @@ supported:
 ```
 
 Configurations from kvn versions before presets are converted when kvn first
-loads them, after a copy is saved to `~/.config/kvn-tui/recovery/`: DNS
+loads them, after a copy is saved to `~/.config/kvn/recovery/`: DNS
 servers that match a built-in preset select it, and anything else becomes a
 custom preset named `custom`, which is selected. In a current configuration
 the old `servers`, `rules` and `final_server` fields are reported as errors
@@ -507,7 +507,7 @@ even when the server reports it unchanged.
 
 ### Rule-sets and modes
 
-Rule-sets and routing modes are declared in `~/.config/kvn-tui/routing.json`,
+Rule-sets and routing modes are declared in `~/.config/kvn/routing.json`,
 next to — not inside — `profiles.json`. kvn creates the file the first time it
 starts, with the Global mode plus the modes of the regions you have used and
 only the rule-sets those modes use; from then on the file is yours, and kvn
@@ -636,7 +636,7 @@ without a change leaves the file as it is.
 When `routing.json` fails its checks, `e` opens the file itself, at the first
 problem. Fixing it lifts the block on connecting; kvn saves it only if nobody
 changed the file in the meantime, and keeps the broken version in
-`~/.config/kvn-tui/recovery/`.
+`~/.config/kvn/recovery/`.
 
 To start over, `kvn config reset --routing ru` (any list of `ru`, `cn`, `ir`,
 `global`) rebuilds `routing.json` the way a fresh install creates it: Global,
@@ -644,7 +644,7 @@ the modes of the listed countries, and only the rule-sets those modes use. Custo
 rules and rule-sets go, and so do the modes of other countries and Steam and
 Telegram overrides not moved into the file yet; a broken file is replaced the
 same way. A selected mode the new file lacks switches to Global. The previous
-file is archived in `~/.config/kvn-tui/recovery/` and comes back with
+file is archived in `~/.config/kvn/recovery/` and comes back with
 `kvn config recover --routing <file>`; see [CLI](cli.md#config).
 
 ## Themes and logging
@@ -697,7 +697,7 @@ blocks settings while `settings.json` does not exist yet, because an older
 
 Both files need `schema_version`; a file without it is reported as invalid and
 left untouched. A configuration with an older `schema_version` is migrated automatically when
-kvn loads it, after a copy is saved to `~/.config/kvn-tui/recovery/`. A
+kvn loads it, after a copy is saved to `~/.config/kvn/recovery/`. A
 `profiles.json` written by kvn 0.36 or older still holds the settings: kvn
 writes them to `settings.json` first and only then rewrites `profiles.json`
 without them, so a crash in between repeats the move from the old file on the
@@ -709,22 +709,26 @@ of starting with empty settings.
 
 ## Runtime files
 
+`XDG_STATE_HOME` defaults to `~/.local/state`. The daemon [moves existing files](upgrading.md#v0400)
+on first start. Clients also recognize the old `$XDG_RUNTIME_DIR/kvn-tui.sock`
+while an older daemon is running.
+
 | Resource | Location |
 |----------|----------|
-| Profiles and subscriptions | `~/.config/kvn-tui/profiles.json` |
-| Settings | `~/.config/kvn-tui/settings.json` |
-| Rule-sets | `~/.config/kvn-tui/routing.json` |
-| Geo rule-sets | `~/.config/kvn-tui/geo/` |
-| Application log | `~/.config/kvn-tui/logs/app.log` |
-| sing-box log | `~/.config/kvn-tui/logs/sing-box.log` |
-| Recovery copies | `~/.config/kvn-tui/recovery/profiles.json.<kind>-*`, three per kind: `before-migration` (schema migration), `invalid` (archived by `kvn config reset`/`recover`), `conflict` and `conflict-invalid` (editor copies kvn preserved); `settings.json.<kind>-*` with `invalid` (archived by `kvn config reset`/`recover`, or replaced when settings move out of an older `profiles.json`), `conflict` and `conflict-invalid`; `routing.json.invalid-*` (a broken `routing.json` replaced from the editor, or the file archived by `kvn config reset`/`recover`) and `routing.json.conflict-invalid-*` (unfinished `routing.json` edits), three each |
+| Profiles and subscriptions | `~/.config/kvn/profiles.json` |
+| Settings | `~/.config/kvn/settings.json` |
+| Rule-sets | `~/.config/kvn/routing.json` |
+| Geo rule-sets | `$XDG_STATE_HOME/kvn/geo/` |
+| Application log | `$XDG_STATE_HOME/kvn/logs/app.log` |
+| sing-box log | `$XDG_STATE_HOME/kvn/logs/sing-box.log` |
+| Recovery copies | `~/.config/kvn/recovery/profiles.json.<kind>-*`, three per kind: `before-migration` (schema migration), `invalid` (archived by `kvn config reset`/`recover`), `conflict` and `conflict-invalid` (editor copies kvn preserved); `settings.json.<kind>-*` with `invalid` (archived by `kvn config reset`/`recover`, or replaced when settings move out of an older `profiles.json`), `conflict` and `conflict-invalid`; `routing.json.invalid-*` (a broken `routing.json` replaced from the editor, or the file archived by `kvn config reset`/`recover`) and `routing.json.conflict-invalid-*` (unfinished `routing.json` edits), three each |
 | First-run tour progress | `$XDG_STATE_HOME/kvn/onboarding.json` |
 | Support prompt schedule | `$XDG_STATE_HOME/kvn/support-prompt.json` |
-| sing-box cache (fake-IP map) | `$XDG_STATE_HOME/kvn/singbox-cache.db` |
-| IPC socket | `$XDG_RUNTIME_DIR/kvn-tui.sock` |
-| Generated sing-box config | `$XDG_RUNTIME_DIR/kvn-tui/singbox.json` |
-| Latency-test configs | `$XDG_RUNTIME_DIR/kvn-tui/test-<uuid>.json` |
-| Private editor copy | `$XDG_RUNTIME_DIR/kvn-tui/profiles-edit-<pid>.json` |
+| sing-box cache (fake-IP map) | `$XDG_STATE_HOME/kvn/sing-box-cache.db` |
+| IPC socket | `$XDG_RUNTIME_DIR/kvn/daemon.sock` |
+| Generated sing-box config | `$XDG_RUNTIME_DIR/kvn/sing-box.json` |
+| Latency-test configs | `$XDG_RUNTIME_DIR/kvn/test-<uuid>.json` |
+| Private editor copy | `$XDG_RUNTIME_DIR/kvn/profiles-edit-<pid>.json` |
 | Private settings editor copy | `$XDG_RUNTIME_DIR/kvn/settings-edit-<pid>.json` |
 | Private routing editor copy | `$XDG_RUNTIME_DIR/kvn/routing-edit-<pid>.json` |
 | Daemon instance lock | `$XDG_RUNTIME_DIR/kvn/daemon.lock` |

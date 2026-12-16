@@ -58,7 +58,7 @@ fn clean_omarchy_keeps_backups_in_read_only_directories() {
     .unwrap();
     let protected_backups = [
         hypr.join("hyprland.lua.bak.before-kvn-tui"),
-        hypr.join("bindings.lua.bak.before-kvn-tui.20261212090000"),
+        hypr.join("bindings.lua.bak.before-kvn.20261212090000"),
     ];
     let writable_backup = omarchy.join("shell.json.bak.before-kvn-tui");
     for backup in protected_backups.iter().chain([&writable_backup]) {
@@ -83,4 +83,59 @@ fn clean_omarchy_keeps_backups_in_read_only_directories() {
     );
     assert!(protected_backups.iter().all(|backup| backup.is_file()));
     assert!(!writable_backup.exists());
+}
+
+#[test]
+fn offline_edits_do_not_create_competing_config_before_migration() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    let old = config.join("kvn-tui");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join("profiles.json"), "original").unwrap();
+    for args in [
+        ["config", "reset", "--profiles", "--yes"],
+        ["config", "recover", "--profiles", "backup.json"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kvn"))
+            .args(args)
+            .env("XDG_CONFIG_HOME", &config)
+            .env("XDG_RUNTIME_DIR", root.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("migrate"));
+    }
+    assert!(!config.join("kvn").exists());
+}
+
+#[test]
+fn daemon_refuses_a_conflict_before_creating_logs_or_loading_defaults() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    let state = root.path().join("state");
+    let old = config.join("kvn-tui");
+    let new = config.join("kvn");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::write(old.join("profiles.json"), "original").unwrap();
+    fs::write(new.join("profiles.json"), "edited").unwrap();
+    let output = Command::new("/usr/bin/timeout")
+        .args(["5", env!("CARGO_BIN_EXE_kvn"), "--daemon"])
+        .env("XDG_CONFIG_HOME", config)
+        .env("XDG_STATE_HOME", &state)
+        .env("XDG_RUNTIME_DIR", root.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Migration conflict"));
+    assert!(!state.exists());
+    assert!(!new.join("settings.json").exists());
+    assert_eq!(
+        fs::read_to_string(old.join("profiles.json")).unwrap(),
+        "original"
+    );
+    assert_eq!(
+        fs::read_to_string(new.join("profiles.json")).unwrap(),
+        "edited"
+    );
 }
