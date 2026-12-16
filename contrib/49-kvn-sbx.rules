@@ -1,4 +1,4 @@
-// kvn-tui: allow unattended sing-box DNS setup for explicitly enrolled users.
+// kvn: allow unattended sing-box DNS setup for explicitly enrolled users.
 polkit.addRule(function(action, subject) {
     if (
         (
@@ -9,7 +9,7 @@ polkit.addRule(function(action, subject) {
             action.id == "org.freedesktop.resolve1.revert" ||
             action.id == "org.freedesktop.resolve1.flush-caches"
         ) &&
-        subject.isInGroup("kvn-tui")
+        subject.isInGroup("kvn-sbx")
     ) {
         return polkit.Result.YES;
     }

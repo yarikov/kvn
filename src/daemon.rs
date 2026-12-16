@@ -18,6 +18,7 @@ use crate::app::effect::Effect;
 use crate::app::model::{AppStatus, ConnectionState, Model, StatusKey};
 use crate::app::msg::{IpcCommand, LogSessionOffsets, Msg, StateSnapshot};
 use crate::app::update::update;
+use crate::doctor::AutoConnectBlock;
 use crate::ipc::{IpcServer, cleanup_socket};
 use crate::runtime_lock::RuntimeLock;
 
@@ -283,12 +284,19 @@ fn probe_integration_setup(model: &mut Model) {
 }
 
 fn reconcile_auto_connect_state(model: &mut Model) {
-    if model.config_issue.is_some()
-        || !model.config.settings.auto_connect
-        || !crate::doctor::polkit_authorization_denied()
-    {
+    if model.config_issue.is_some() || !model.config.settings.auto_connect {
         return;
     }
+    let Some(block) = crate::doctor::auto_connect_block(std::path::Path::new("/")) else {
+        return;
+    };
+    if block == AutoConnectBlock::Denied {
+        disable_auto_connect(model);
+    }
+    cancel_startup_auto_connect(model, block);
+}
+
+fn disable_auto_connect(model: &mut Model) {
     tracing::info!("Disabling auto-connect: passwordless polkit is not set up");
     let base = model.config.clone();
     let mut edited = base.clone();
@@ -300,21 +308,22 @@ fn reconcile_auto_connect_state(model: &mut Model) {
             model.config.settings.auto_connect = false;
         }
     }
-    cancel_startup_auto_connect(model);
 }
 
-fn cancel_startup_auto_connect(model: &mut Model) {
+fn cancel_startup_auto_connect(model: &mut Model, block: AutoConnectBlock) {
     if model.connection == ConnectionState::Connecting {
         model.connection = ConnectionState::Idle;
         model.connecting_profile_id = None;
     }
-    model.set_status(
-        StatusKey::Connection,
-        AppStatus::Info(
+    let message = match block {
+        AutoConnectBlock::PendingReboot => {
+            "Auto-connect paused: reboot to activate the `kvn-sbx` group"
+        }
+        AutoConnectBlock::Denied => {
             "Auto-connect disabled: passwordless polkit is not set up; run `sudo kvn setup --polkit`"
-                .into(),
-        ),
-    );
+        }
+    };
+    model.set_status(StatusKey::Connection, AppStatus::Info(message.into()));
 }
 
 pub(crate) fn build_snapshot(
@@ -693,20 +702,26 @@ mod tests {
     }
 
     #[test]
-    fn startup_auto_connect_is_cancelled_when_polkit_is_missing() {
+    fn startup_auto_connect_is_cancelled_with_the_matching_polkit_remedy() {
         use crate::app::model::{AppStatus, ConnectionState};
+        use crate::doctor::AutoConnectBlock;
 
-        let mut model = crate::app::model::Model::test_new(Default::default());
-        model.connection = ConnectionState::Connecting;
-        model.connecting_profile_id = Some(uuid::Uuid::new_v4());
+        for (block, remedy) in [
+            (AutoConnectBlock::PendingReboot, "reboot"),
+            (AutoConnectBlock::Denied, "sudo kvn setup --polkit"),
+        ] {
+            let mut model = crate::app::model::Model::test_new(Default::default());
+            model.connection = ConnectionState::Connecting;
+            model.connecting_profile_id = Some(uuid::Uuid::new_v4());
 
-        cancel_startup_auto_connect(&mut model);
+            cancel_startup_auto_connect(&mut model, block);
 
-        assert_eq!(model.connection, ConnectionState::Idle);
-        assert!(model.connecting_profile_id.is_none());
-        assert!(matches!(
-            &model.status,
-            Some(AppStatus::Info(text)) if text.contains("sudo kvn setup --polkit")
-        ));
+            assert_eq!(model.connection, ConnectionState::Idle);
+            assert!(model.connecting_profile_id.is_none());
+            assert!(matches!(
+                &model.status,
+                Some(AppStatus::Info(text)) if text.contains(remedy)
+            ));
+        }
     }
 }

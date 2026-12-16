@@ -2,10 +2,10 @@
 # Narrow privileged API used by the kvn daemon through sudoers.
 set -euo pipefail
 
-UNIT="kvn-tui-killswitch.service"
-RULESET="/etc/kvn-tui/killswitch.nft"
+UNIT="kvn-killswitch.service"
+RULESET="/etc/kvn/killswitch.nft"
 UNIT_FILE="/etc/systemd/system/$UNIT"
-SUDOERS="/etc/sudoers.d/kvn-tui-killswitch"
+SUDOERS="/etc/sudoers.d/kvn-killswitch"
 
 validate_command_args() {
     [[ $# -ge 1 ]] || return 1
@@ -17,7 +17,7 @@ validate_command_args() {
 
 check_root_file() {
     local path=$1 expected_mode=$2 owner mode
-    read -r owner mode < <(stat -c '%u %a' "$path") || return 1
+    read -r owner mode < <(stat -Lc '%u %a' "$path") || return 1
     [[ $owner == 0 && $mode == "$expected_mode" ]]
 }
 
@@ -44,6 +44,8 @@ main() {
         exit 2
     fi
 
+    exec {lock}</var/lib/kvn
+    flock -s "$lock"
     case "$1" in
         check)
             check_installation

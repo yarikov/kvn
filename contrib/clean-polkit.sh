@@ -1,13 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 
-RULE_FILE="/etc/polkit-1/rules.d/49-kvn-tui.rules"
-KILLSWITCH_SUDOERS="/etc/sudoers.d/kvn-tui-killswitch"
-GROUP_NAME="kvn-tui"
+RULE_FILE="/etc/polkit-1/rules.d/49-kvn-sbx.rules"
+KILLSWITCH_SUDOERS="/etc/sudoers.d/kvn-killswitch"
+GROUP_NAME="kvn-sbx"
+OLD_RULE=/etc/polkit-1/rules.d/49-kvn-tui.rules
 STAMP_FILE="/var/lib/kvn/integrations/polkit.sha256"
 
 cleanup_group_if_unused() {
-    if [[ -e "$KILLSWITCH_SUDOERS" ]]; then
+    if grep -qs "^[[:space:]]*%${GROUP_NAME}[[:space:]]" "$KILLSWITCH_SUDOERS" /etc/sudoers.d/kvn-tui-killswitch; then
         echo "The '$GROUP_NAME' group was preserved because the kill switch still uses it."
         return
     fi
@@ -33,13 +34,24 @@ if [[ -z "$USER_NAME" || "$USER_NAME" == "root" ]] || ! id "$USER_NAME" >/dev/nu
     exit 1
 fi
 
-rm -f -- "$STAMP_FILE"
+if [[ ! -e "$OLD_RULE" && ! -e "$RULE_FILE" && ! -e "$STAMP_FILE" ]]; then
+    echo "kvn polkit rule is not installed."
+    exit 0
+fi
+rm -f -- "$STAMP_FILE" /run/kvn-sbx-reboot-required
 rmdir /var/lib/kvn/integrations 2>/dev/null || true
+if [[ -e "$OLD_RULE" ]]; then
+    if [[ ! -e "$RULE_FILE" ]] && grep -Fq 'isInGroup("network")' "$OLD_RULE"; then
+        GROUP_NAME=
+    elif getent group kvn-tui >/dev/null && grep -Fq 'isInGroup("kvn-tui")' "$OLD_RULE"; then
+        GROUP_NAME=kvn-tui
+    fi
+    rm -- "$OLD_RULE"
+    echo "Removed $OLD_RULE"
+fi
 if [[ -e "$RULE_FILE" ]]; then
     rm -- "$RULE_FILE"
     echo "Removed $RULE_FILE"
-else
-    echo "kvn polkit rule is not installed."
 fi
 
-cleanup_group_if_unused
+if [[ -n "$GROUP_NAME" ]]; then cleanup_group_if_unused; fi

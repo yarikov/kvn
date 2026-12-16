@@ -1,11 +1,11 @@
 #!/bin/bash
-# Install the kvn-tui kill switch:
-#   - /etc/kvn-tui/killswitch.nft           (nftables ruleset)
-#   - /usr/lib/kvn-tui/killswitch-helper.sh (privileged helper)
-#   - /etc/systemd/system/kvn-tui-killswitch.service
-#   - /etc/sudoers.d/kvn-tui-killswitch     (NOPASSWD for group `kvn-tui`)
+# Install the kvn kill switch:
+#   - /etc/kvn/killswitch.nft           (nftables ruleset)
+#   - /usr/lib/kvn/killswitch-helper.sh (privileged helper)
+#   - /etc/systemd/system/kvn-killswitch.service
+#   - /etc/sudoers.d/kvn-killswitch     (NOPASSWD for group `kvn-killswitch`)
 #
-# After install, members of the `kvn-tui` group can toggle the kill switch
+# After install, members of the `kvn-killswitch` group can toggle the kill switch
 # from kvn without a password prompt.
 set -euo pipefail
 
@@ -25,13 +25,13 @@ HELPER_SOURCE="${1:?missing embedded kill-switch helper source}"
 RULESET_SOURCE="${2:?missing embedded kill-switch ruleset source}"
 UNIT_SOURCE="${3:?missing embedded kill-switch unit source}"
 SUDOERS_SOURCE="${4:?missing embedded kill-switch sudoers source}"
-GROUP_NAME="kvn-tui"
+GROUP_NAME="kvn-killswitch"
 STAMP_DIR="/var/lib/kvn/integrations"
-RULESET_FILE="/etc/kvn-tui/killswitch.nft"
-HELPER_FILE="/usr/lib/kvn-tui/killswitch-helper.sh"
-UNIT_NAME="kvn-tui-killswitch.service"
+RULESET_FILE="/etc/kvn/killswitch.nft"
+HELPER_FILE="/usr/lib/kvn/killswitch-helper.sh"
+UNIT_NAME="kvn-killswitch.service"
 UNIT_FILE="/etc/systemd/system/$UNIT_NAME"
-SUDOERS_FILE="/etc/sudoers.d/kvn-tui-killswitch"
+SUDOERS_FILE="/etc/sudoers.d/kvn-killswitch"
 STAMP_FILE="$STAMP_DIR/killswitch-sudoers.sha256"
 STAMP_SOURCE="$(printf '%s' "$SUDOERS_SOURCE" | sha256sum | cut -d' ' -f1)"$'\n'
 
@@ -193,5 +193,5 @@ else
 fi
 if [[ "$NEW_GROUP" == "1" ]]; then
     echo "User '$USER_NAME' was added to '$GROUP_NAME'."
-    echo "Reboot to activate the kvn-tui group."
+    echo "Reboot to activate the kvn-killswitch group."
 fi

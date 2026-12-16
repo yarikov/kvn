@@ -33,8 +33,8 @@ flowchart TB
     Daemon["kvn --daemon<br>kvn-tui.service (systemd user unit)"]
     SingBox["sing-box run<br>TUN, protocols, DNS, routing<br>cap_net_admin,cap_net_raw<br>marks its packets 0x29a"]
     Helper["killswitch-helper.sh<br>runs as root through sudo"]
-    Unit["kvn-tui-killswitch.service (systemd system unit)"]
-    Table["nftables table inet kvn_tui_killswitch<br>drops egress outside the tunnel<br>passes packets marked 0x29a"]
+    Unit["kvn-killswitch.service (systemd system unit)"]
+    Table["nftables table inet kvn_killswitch<br>drops egress outside the tunnel<br>passes packets marked 0x29a"]
 
     Socket(["$XDG_RUNTIME_DIR/kvn-tui.sock"])
 
@@ -58,7 +58,9 @@ lifetime, before it touches the socket, `state.json` or a sing-box left by a cra
 second daemon waits up to 3 seconds for the previous one to exit and otherwise
 quits without changing anything. The daemon then reconciles settings with the system: `settings.kill_switch` follows
 whether the kill-switch unit is actually active, and auto-connect is turned off
-before the first connect when polkit denies the DNS actions it needs. On exit
+before the first connect when polkit denies the DNS actions it needs. If the
+current rule is installed and the DNS group awaits activation, the daemon
+skips that attempt and keeps the saved auto-connect setting. On exit
 it stops sing-box and flushes kill-switch exceptions an older kvn left behind.
 
 **Clients** connect to the daemon's Unix socket and never touch sing-box
@@ -89,7 +91,7 @@ the VPN protocol and does DNS and routing. The daemon reads live traffic
 statistics from its Clash API on a loopback port chosen for each start.
 
 **The kill switch** lives outside the daemon: an nftables table loaded by the
-`kvn-tui-killswitch.service` system unit before the network comes up. It drops
+`kvn-killswitch.service` system unit before the network comes up. It drops
 traffic leaving outside the tunnel, but lets through packets sing-box marks
 with fwmark `0x29a`, so its own connection to the VPN server gets through; the
 full list of exceptions is in [What kvn protects](privacy.md#kill-switch). The
@@ -329,11 +331,11 @@ Neither the daemon nor the TUI runs as root.
   package, which is enough to create the TUN interface.
 - **DNS**: sing-box sets the tunnel's DNS through systemd-resolved. The
   optional polkit rule (`sudo kvn setup --polkit`) allows members of the
-  `kvn-tui` group to run `set-dns-servers`, `set-domains`,
+  `kvn-sbx` group to run `set-dns-servers`, `set-domains`,
   `set-default-route`, `set-dns-over-tls`, `revert` and `flush-caches`
   without a password.
 - **Kill switch**: an nftables ruleset loaded by a systemd unit, toggled
-  through one helper script that the `kvn-tui` group may run with sudo
+  through one helper script that the `kvn-killswitch` group may run with sudo
   (`sudo kvn setup --killswitch`).
 
 `kvn doctor` checks all of this, including whether installed files differ

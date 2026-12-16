@@ -276,13 +276,17 @@ fn body(model: &Model, step: OnboardingStep) -> Vec<Passage> {
             Passage::Blank,
             text("Next, let’s make sure everything is set up correctly."),
         ],
-        OnboardingStep::AutoConnect => {
-            protection_body(model, &AUTO_CONNECT_CARD, model.integration_setup.polkit)
-        }
+        OnboardingStep::AutoConnect => protection_body(
+            model,
+            &AUTO_CONNECT_CARD,
+            model.integration_setup.polkit,
+            model.integration_setup.polkit_group_active,
+        ),
         OnboardingStep::KillSwitch => protection_body(
             model,
             &KILL_SWITCH_CARD,
             model.integration_setup.kill_switch,
+            model.integration_setup.kill_switch_group_active,
         ),
         OnboardingStep::Doctor => vec![
             text("If something isn’t working, run:"),
@@ -384,7 +388,12 @@ const KILL_SWITCH_CARD: ProtectionCard = ProtectionCard {
     subject: "the kill switch",
 };
 
-fn protection_body(model: &Model, card: &ProtectionCard, setup: SetupState) -> Vec<Passage> {
+fn protection_body(
+    model: &Model,
+    card: &ProtectionCard,
+    setup: SetupState,
+    group_active: bool,
+) -> Vec<Passage> {
     let key = model.theme.success();
     let toggle_sentence = |lead: &str| {
         runs(vec![
@@ -400,7 +409,7 @@ fn protection_body(model: &Model, card: &ProtectionCard, setup: SetupState) -> V
             Passage::Blank,
             command_block(model, card.step),
             Passage::Blank,
-            toggle_sentence(match model.integration_setup.group_active {
+            toggle_sentence(match group_active {
                 true => "Then press ",
                 false => "Reboot once, then press ",
             }),
@@ -488,7 +497,8 @@ mod tests {
                 model.integration_setup = crate::onboarding::IntegrationSetup {
                     polkit: state,
                     kill_switch: state,
-                    group_active,
+                    polkit_group_active: group_active && step == OnboardingStep::AutoConnect,
+                    kill_switch_group_active: group_active && step == OnboardingStep::KillSwitch,
                 };
                 let label = format!("{step:?}-{name}").to_lowercase();
                 insta::with_settings!({snapshot_suffix => label}, {

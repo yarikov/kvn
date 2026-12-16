@@ -61,8 +61,11 @@ pub(super) fn run(yes: bool) -> Result<()> {
     }
 
     stop_daemon(user.uid)?;
-    clean_killswitch()?;
-    clean_polkit()?;
+    {
+        let _lock = super::lock_system_integrations()?;
+        clean_killswitch()?;
+        clean_polkit()?;
+    }
     remove_empty_dir(Path::new(INTEGRATION_STATE_DIR))?;
     if omarchy {
         run_as_user(

@@ -902,12 +902,12 @@ mod tests {
             &mut model,
             Msg::AutoConnectPolkitChecked {
                 error: Some(crate::app::msg::IpcError::new(
-                    "reboot to activate the `kvn-tui` group",
+                    "reboot to activate the `kvn-sbx` group",
                 )),
             },
         );
 
-        let message = "Auto-connect failed: reboot to activate the `kvn-tui` group";
+        let message = "Auto-connect failed: reboot to activate the `kvn-sbx` group";
         assert!(!model.config.settings.auto_connect);
         assert!(!model.auto_connect_pending);
         assert_eq!(model.status, Some(AppStatus::Error(message.into())));

@@ -1,6 +1,6 @@
 #!/usr/sbin/nft -f
-# kvn-tui kill switch: drop all non-VPN egress.
-# Loaded by kvn-tui-killswitch.service at boot when enabled.
+# kvn kill switch: drop all non-VPN egress.
+# Loaded by kvn-killswitch.service at boot when enabled.
 
 # Idempotent atomic replace: `nft -f` succeeds both on first load (no prior
 # table) and on reload (prior table exists), and the flushed chains get their
@@ -9,14 +9,14 @@
 # chains, even in one transaction, unhooks them briefly and lets packets through
 # unfiltered; flushing keeps the hooks and their drop policy in place. A reload
 # therefore cannot change a chain's hook or priority, or a set's type or flags.
-add table inet kvn_tui_killswitch
-add chain inet kvn_tui_killswitch input { type filter hook input priority -10; policy drop; }
-add chain inet kvn_tui_killswitch output { type filter hook output priority -10; policy drop; }
-add chain inet kvn_tui_killswitch forward { type filter hook forward priority -10; policy drop; }
-flush chain inet kvn_tui_killswitch input
-flush chain inet kvn_tui_killswitch output
-flush chain inet kvn_tui_killswitch forward
-table inet kvn_tui_killswitch {
+add table inet kvn_killswitch
+add chain inet kvn_killswitch input { type filter hook input priority -10; policy drop; }
+add chain inet kvn_killswitch output { type filter hook output priority -10; policy drop; }
+add chain inet kvn_killswitch forward { type filter hook forward priority -10; policy drop; }
+flush chain inet kvn_killswitch input
+flush chain inet kvn_killswitch output
+flush chain inet kvn_killswitch forward
+table inet kvn_killswitch {
     chain input {
         type filter hook input priority -10; policy drop;
         iifname "lo" accept

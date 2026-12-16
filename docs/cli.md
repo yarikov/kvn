@@ -154,6 +154,11 @@ Runs a read-only check of sing-box, the configuration (`profiles.json`,
 problem. It exits with a non-zero status when a
 required check fails; warnings alone do not change the exit status.
 
+If old kill-switch files remain after an interrupted upgrade, `kvn doctor`
+reports an incomplete migration. Retry with
+`sudo kvn refresh --killswitch --polkit --if-outdated` before toggling the
+kill switch.
+
 When kvn is installed from the AUR package `kvn-tui-bin`, it warns that the
 package is renamed to `kvn-bin` and gives the command to switch:
 `yay -S kvn-bin`.
@@ -262,10 +267,14 @@ release and reloads an active kill switch. The files belong to kvn: changes
 made to them by hand are overwritten, and a kill switch with any of its files
 present gets all of them back. A polkit rule installed before kvn 0.28, which
 grants the `network` group, is left alone: rerun `sudo kvn setup --polkit` to
-replace it. An integration that is not installed is skipped, and group
-membership does not change, so `refresh` never installs anything `setup` did
-not. Each integration is refreshed on its own: a failure in one does not stop
-the other, and the command reports every failure at the end.
+replace it. A missing integration stays uninstalled.
+
+During the [system integration migration](system-integration.md#upgrading-from-kvn-tui),
+`refresh` moves the members of `kvn-tui` to `kvn-sbx` for polkit and
+`kvn-killswitch` for the kill switch. Selecting either legacy integration
+migrates both if they share the group. A migration failure stops the command so you can correct the
+reported problem and retry. After migration, each integration refreshes
+independently and the command reports all failures at the end.
 
 | Option | Effect |
 |--------|--------|
@@ -297,6 +306,9 @@ sudo kvn clean --all [--yes]
 | `--polkit` | `sudo` | The polkit rule; auto-connect is turned off |
 | `--killswitch` | `sudo` | The kill switch, after stopping it; the setting is turned off ([details](system-integration.md#remove-the-kill-switch)) |
 | `--all` | `sudo` | Everything kvn created for you, profiles included ([details](system-integration.md#remove-everything)) |
+
+Cleanup covers both the old and new system paths, including the compatibility
+link for the kill-switch helper.
 
 `--polkit` and `--killswitch` turn the matching setting off in the running
 daemon, or on its next start when it is not running. `--all` stops the daemon,
