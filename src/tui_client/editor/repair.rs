@@ -63,7 +63,7 @@ pub(in crate::tui_client) fn open_repair_editor(
             .err()
             .and_then(|issue| issue.line)
     });
-    let runtime = crate::paths::ensure_kvn_runtime_dir()?;
+    let runtime = crate::paths::ensure_runtime_dir()?;
     let mut temporary = tempfile::Builder::new()
         .prefix(file.name().trim_end_matches(".json"))
         .suffix(".json")

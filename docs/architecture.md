@@ -30,13 +30,13 @@ flowchart TB
     TUI["kvn (TUI)"]
     CLI["kvn (CLI)"]
     Plugin["Omarchy plugin (omakvn)"]
-    Daemon["kvn --daemon<br>kvn-tui.service (systemd user unit)"]
+    Daemon["kvn --daemon<br>kvn.service (systemd user unit)"]
     SingBox["sing-box run<br>TUN, protocols, DNS, routing<br>cap_net_admin,cap_net_raw<br>marks its packets 0x29a"]
     Helper["killswitch-helper.sh<br>runs as root through sudo"]
     Unit["kvn-killswitch.service (systemd system unit)"]
     Table["nftables table inet kvn_killswitch<br>drops egress outside the tunnel<br>passes packets marked 0x29a"]
 
-    Socket(["$XDG_RUNTIME_DIR/kvn-tui.sock"])
+    Socket(["$XDG_RUNTIME_DIR/kvn/daemon.sock"])
 
     TUI & CLI & Plugin -- NDJSON --> Socket --> Daemon
     Daemon -- "spawn / stop<br>Clash API (loopback)" --> SingBox
@@ -46,7 +46,7 @@ flowchart TB
     SingBox -- "marked packets" --> Table
 ```
 
-**The daemon** (`kvn --daemon`, started by the `kvn-tui.service` user unit, or
+**The daemon** (`kvn --daemon`, started by the `kvn.service` user unit, or
 on demand by `kvn`, `kvn connect` and `kvn toggle`, which fall back to spawning
 it directly when the unit cannot be started) controls the running VPN: while it runs, every change goes through it. It owns
 the canonical application state, `profiles.json` and `settings.json`, the sing-box process, geo rule-set downloads, suspend
@@ -56,7 +56,8 @@ depend on a terminal being open.
 At startup the daemon takes `$XDG_RUNTIME_DIR/kvn/daemon.lock` for its whole
 lifetime, before it touches the socket, `state.json` or a sing-box left by a crashed daemon. A
 second daemon waits up to 3 seconds for the previous one to exit and otherwise
-quits without changing anything. The daemon then reconciles settings with the system: `settings.kill_switch` follows
+quits without changing anything. The lock also protects the [directory migration](upgrading.md#v0400)
+before the first read of the logging settings. The daemon then reconciles settings with the system: `settings.kill_switch` follows
 whether the kill-switch unit is actually active, and auto-connect is turned off
 before the first connect when polkit denies the DNS actions it needs. If the
 current rule is installed and the DNS group awaits activation, the daemon
@@ -193,7 +194,8 @@ behind a mutex:
 ## IPC protocol
 
 Clients talk to the daemon in newline-delimited JSON over
-`$XDG_RUNTIME_DIR/kvn-tui.sock` (mode `0600`). The protocol is in `src/ipc.rs`.
+`$XDG_RUNTIME_DIR/kvn/daemon.sock` (mode `0600`). Clients also try `$XDG_RUNTIME_DIR/kvn-tui.sock`
+when the new socket is unreachable. The protocol is in `src/ipc.rs`.
 
 - **Attach**: asks for the current `StateSnapshot`. The CLI does this too,
   for example in `kvn status`. Each `Attach` also makes the daemon read the
@@ -223,7 +225,7 @@ Clients talk to the daemon in newline-delimited JSON over
   attach and uses the same launcher check as `kvn doctor` to choose between
   `omarchy plugin update yarikov.omakvn` and `kvn setup --omarchy`.
 - **Reattaching**: a TUI that loses its connection, because the daemon was
-  restarted (`systemctl --user restart kvn-tui.service`) or disconnected it,
+  restarted (`systemctl --user restart kvn.service`) or disconnected it,
   reattaches on its own and shows the current state. When the
   new daemon is a different version, for example after a package update, the
   TUI restarts itself from the daemon's executable in the same terminal, so the
@@ -289,7 +291,7 @@ Connecting (`src/singbox/`):
 1. `singbox::config::generate_config` builds the sing-box 1.14+ JSON from the
    profile and settings. It is pure: whether geo files exist is passed in.
 2. The config is written atomically with mode `0600` to
-   `$XDG_RUNTIME_DIR/kvn-tui/singbox.json`.
+   `$XDG_RUNTIME_DIR/kvn/sing-box.json`.
 3. `sing-box check` validates it. A rejected config never starts.
 4. `sing-box run` is spawned. If it exits immediately, its stderr is shown to
    the user. If the Clash API port was taken in the meantime, the start is
@@ -319,8 +321,7 @@ are described in the [configuration guide](configuration.md).
   Schema, so a JSON language server can flag mistakes while typing.
 - **Runtime and state files** (tour progress, support prompt schedule,
   sing-box cache, `state.json` for status bars, logs, geo rule-sets) live in
-  the XDG directories. New files use the `kvn` namespace, while existing ones
-  keep `kvn-tui` for compatibility. The full list is in the
+  the XDG directories. All three XDG directories use the `kvn` namespace. The full list is in the
   [configuration guide](configuration.md).
 
 ## Privileges

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-BACKUP_SUFFIX=".bak.before-kvn-tui"
+BACKUP_SUFFIX=".bak.before-kvn"
 FILES=(
   "${HOME}/.config/omarchy/shell.json"
   "${HOME}/.config/hypr/bindings.lua"
@@ -22,14 +22,9 @@ kept=0
 declare -A read_only_directories=()
 for file in "${FILES[@]}"; do
   directory="${file%/*}"
-  for backup in "${file}${BACKUP_SUFFIX}" "${file}${BACKUP_SUFFIX}."*; do
-    if [[ ! -f $backup ]]; then
-      continue
-    fi
-    if [[ $backup != "${file}${BACKUP_SUFFIX}" ]]; then
-      suffix=${backup#"${file}${BACKUP_SUFFIX}."}
-      [[ $suffix =~ ^[0-9]{14}$ ]] || continue
-    fi
+  for backup in "$file$BACKUP_SUFFIX"{,-tui}{,.*}; do
+    [[ -f $backup ]] || continue
+    [[ ${backup#"$file$BACKUP_SUFFIX"} =~ ^(-tui)?(\.[0-9]{14})?$ ]] || continue
     if [[ ! -w $directory ]]; then
       if [[ ! ${read_only_directories[$directory]+present} ]]; then
         echo "Warning: keeping kvn Omarchy backups in $directory because the directory is read-only." >&2

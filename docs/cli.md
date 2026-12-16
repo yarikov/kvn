@@ -36,7 +36,7 @@ kvn --version
 These commands talk to the running daemon, the same one the TUI uses, so a
 connection made from the command line is visible in the TUI and vice versa.
 They fail when the daemon belongs to a different kvn version; restart it with
-`systemctl --user restart kvn-tui.service` or by opening the TUI.
+`systemctl --user restart kvn.service` or by opening the TUI.
 
 `connect`, `reconnect`, and a `toggle` that connects return as soon as the
 daemon has started the connection, before the tunnel is up; they print
@@ -154,6 +154,10 @@ Runs a read-only check of sing-box, the configuration (`profiles.json`,
 problem. It exits with a non-zero status when a
 required check fails; warnings alone do not change the exit status.
 
+The check reports any remaining `~/.config/kvn-tui/` directory and identifies
+conflicting paths that prevent migration. It shows the reachable socket,
+including `$XDG_RUNTIME_DIR/kvn-tui.sock` for an older daemon.
+
 If old kill-switch files remain after an interrupted upgrade, `kvn doctor`
 reports an incomplete migration. Retry with
 `sudo kvn refresh --killswitch --polkit --if-outdated` before toggling the
@@ -176,14 +180,17 @@ kvn config reset [--profiles] [--settings] [--hwid] [--routing <region>[,<region
 kvn config recover [--profiles <file>] [--settings <file>] [--routing <file>]
 ```
 
-Both commands replace any of `~/.config/kvn-tui/profiles.json`,
-`~/.config/kvn-tui/settings.json` and `~/.config/kvn-tui/routing.json`, and
+If the old configuration still needs to move, both commands stop before
+writing. Open kvn once to complete [the migration](upgrading.md#v0400).
+
+Both commands replace any of `~/.config/kvn/profiles.json`,
+`~/.config/kvn/settings.json` and `~/.config/kvn/routing.json`, and
 refuse to run while the daemon is running; stop it first with
-`systemctl --user stop kvn-tui.service`. A `profiles.json` from kvn 0.36 or
+`systemctl --user stop kvn.service`. A `profiles.json` from kvn 0.36 or
 older is first split into `profiles.json` and `settings.json`, as the daemon
 does on start, and the command says so; when that file is invalid, the command
 prints why and that the settings it holds cannot be used. The previous file is archived under
-`~/.config/kvn-tui/recovery/` as `profiles.json.invalid-*`,
+`~/.config/kvn/recovery/` as `profiles.json.invalid-*`,
 `settings.json.invalid-*` or `routing.json.invalid-*`, and the archive path is
 printed. kvn keeps only the three newest archives of each file and deletes
 older ones as new archives are created; copy an archive elsewhere if you need
@@ -349,10 +356,10 @@ kvn --daemon
 ```
 
 Runs the headless daemon that owns sing-box, the configuration, and the
-background services. It is normally started by `kvn-tui.service`, or on demand
+background services. It is normally started by `kvn.service`, or on demand
 by `kvn`, `kvn connect`, and `kvn toggle`; run it by hand only in a custom
 service, with `ExecStart` pointing at this command.
 
 The daemon runs `sing-box` from `PATH`, or the binary named by the
 `SING_BOX_PATH` environment variable. Set it in the service environment, for
-example with `systemctl --user edit kvn-tui.service`.
+example with `systemctl --user edit kvn.service`.

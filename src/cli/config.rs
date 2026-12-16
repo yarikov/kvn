@@ -64,6 +64,26 @@ pub(super) enum ConfigCommand {
 }
 
 pub(super) fn run(command: &ConfigCommand) -> Result<()> {
+    require_daemon_stopped()?;
+    let _lock = if dirs::runtime_dir().is_some() {
+        Some(
+            crate::runtime_lock::RuntimeLock::try_acquire_within(
+                &crate::paths::daemon_lock_path()?,
+                std::time::Duration::ZERO,
+            )?
+            .context("The daemon or another config command is using the configuration")?,
+        )
+    } else {
+        None
+    };
+    if let Some(plan) = crate::paths::migration::Migration::inspect()?
+        && plan.has_config()
+    {
+        anyhow::bail!(
+            "Open kvn once to migrate {} before changing the configuration",
+            plan.legacy.display()
+        );
+    }
     match command {
         ConfigCommand::Reset {
             profiles,
@@ -194,7 +214,7 @@ struct Applied {
 fn require_daemon_stopped() -> Result<()> {
     anyhow::ensure!(
         !crate::ipc::is_daemon_running(),
-        "stop the kvn daemon before changing profiles.json, settings.json or routing.json: systemctl --user stop kvn-tui.service"
+        "stop the kvn daemon before changing profiles.json, settings.json or routing.json: systemctl --user stop kvn.service"
     );
     Ok(())
 }
@@ -222,7 +242,6 @@ fn split_old_profiles(paths: &ConfigPaths, new_hwid: bool) -> bool {
 }
 
 fn run_reset(requested: Requested, regions: &[GeoRegion], yes: bool) -> Result<()> {
-    require_daemon_stopped()?;
     let paths = ConfigPaths::current()?;
     let hwid_replaced = split_old_profiles(&paths, requested.hwid && !requested.settings);
     let stdin = std::io::stdin();
@@ -270,7 +289,6 @@ fn run_reset(requested: Requested, regions: &[GeoRegion], yes: bool) -> Result<(
 }
 
 fn run_recover(change: Change) -> Result<()> {
-    require_daemon_stopped()?;
     let paths = ConfigPaths::current()?;
     split_old_profiles(&paths, false);
     let prepared = prepare(&paths, change)?;

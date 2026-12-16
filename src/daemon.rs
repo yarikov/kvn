@@ -41,6 +41,24 @@ pub fn start() -> Result<()> {
         PREVIOUS_DAEMON_EXIT_TIMEOUT,
     )?
     .context("kvn daemon is already running")?;
+    let state = crate::paths::state_dir().context("Cannot locate state directory")?;
+    let warnings = match crate::paths::migration::Migration::inspect()? {
+        Some(plan) => plan.apply(&state)?,
+        None => Vec::new(),
+    };
+    crate::paths::ensure_config_dirs()?;
+    crate::initialize_logging();
+    for error in warnings {
+        tracing::warn!("{error:#}");
+    }
+    if let Err(error) = crate::paths::migration::migrate_singbox_cache(&state) {
+        tracing::warn!("Failed to migrate the sing-box cache: {error:#}");
+    }
+    if let Some(wants) = crate::systemd::autostart_wants_dir()
+        && let Err(error) = crate::systemd::migrate_autostart(&wants)
+    {
+        tracing::warn!("Failed to migrate daemon autostart: {error:#}");
+    }
     run(Model::new()?)
 }
 
@@ -574,6 +592,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _runtime = EnvVarGuard::set("XDG_RUNTIME_DIR", dir.path());
         let _config = EnvVarGuard::set("XDG_CONFIG_HOME", dir.path());
+        let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let base = crate::test_helpers::saved_config();
         let mut current = base.clone();
         current.settings.theme = "nord".into();
@@ -653,6 +672,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _runtime = EnvVarGuard::set("XDG_RUNTIME_DIR", dir.path());
         let _config = EnvVarGuard::set("XDG_CONFIG_HOME", dir.path());
+        let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         crate::paths::ensure_config_dirs().unwrap();
         let routing_path = crate::paths::routing_path().unwrap();
         let base = RoutingConfig::default();

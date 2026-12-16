@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-BACKUP_SUFFIX=".bak.before-kvn-tui"
+BACKUP_SUFFIX=".bak.before-kvn"
 BACKUP_LIMIT=5
 OMAKVN_REPO="https://github.com/yarikov/omakvn.git"
 LEGACY_LAUNCHER_PATTERN='(^|[^[:alnum:]_-])omarchy-launch-kvn-tui([^[:alnum:]_-]|$)'
@@ -11,8 +11,17 @@ while (( $# )); do
   exit 1
 done
 
+backup_suffixes() {
+  local file="$1" candidate
+  for candidate in "$file$BACKUP_SUFFIX"{,-tui}{,.*}; do
+    [[ -f $candidate || -L $candidate ]] || continue
+    [[ ${candidate#"$file$BACKUP_SUFFIX"} =~ ^(-tui)?(\.[0-9]{14})?$ ]] || continue
+    printf '%s\n' "${candidate#"$file"}"
+  done
+}
+
 backup_file() {
-  local file="$1" timestamp backup tmp candidate suffix
+  local file="$1" timestamp backup tmp
   [[ -f $file ]] || return 0
 
   timestamp=$(date +%Y%m%d%H%M%S)
@@ -28,21 +37,16 @@ backup_file() {
   mv -- "$tmp" "$backup"
 
   local backups=()
-  [[ -f $file$BACKUP_SUFFIX ]] && backups+=("$file$BACKUP_SUFFIX")
-  for candidate in "${file}${BACKUP_SUFFIX}."*; do
-    [[ -f $candidate ]] || continue
-    suffix=${candidate#"${file}${BACKUP_SUFFIX}."}
-    [[ $suffix =~ ^[0-9]{14}$ ]] && backups+=("$candidate")
-  done
+  mapfile -t backups < <(backup_suffixes "$file" | sort -t. -k4,4)
   while (( ${#backups[@]} > BACKUP_LIMIT )); do
-    rm -- "${backups[0]}"
+    rm -- "$file${backups[0]}"
     backups=("${backups[@]:1}")
   done
 }
 
 remove_legacy_launcher_files() {
   local launcher="$1" bindings="$2" reload_failed="$3"
-  local backup_base="$launcher$BACKUP_SUFFIX" backup
+  local suffix
   local removable=()
   if (( ! reload_failed )) && [[ -f $launcher || -L $launcher ]] &&
     [[ -f $bindings && -r $bindings ]]; then
@@ -54,11 +58,9 @@ remove_legacy_launcher_files() {
       echo "Warning: keeping $launcher because $bindings still references a legacy launcher." >&2
     fi
   fi
-  for backup in "$backup_base" "$backup_base".*; do
-    [[ -f $backup || -L $backup ]] || continue
-    [[ $backup == "$backup_base" || ${backup#"$backup_base".} =~ ^[0-9]{14}$ ]] || continue
-    removable+=("$backup")
-  done
+  while IFS= read -r suffix; do
+    removable+=("$launcher$suffix")
+  done < <(backup_suffixes "$launcher")
   (( ${#removable[@]} )) || return 0
 
   local directory="${launcher%/*}"
@@ -124,31 +126,36 @@ edit_marker_block() {
   fi
   local snapshot="$V4_TRANSACTION_DIR/${#V4_FILES[@]}"
   cp -a --remove-destination -- "$target" "$snapshot"
-  local begin="-- kvn-tui ${marker}: begin" end="-- kvn-tui ${marker}: end"
-  if [[ $operation == append ]] && grep -Fq -- "$begin" "$snapshot"; then
+  local begin="-- kvn ${marker}: begin" end="-- kvn ${marker}: end"
+  local old_begin="-- kvn-tui ${marker}: begin" old_end="-- kvn-tui ${marker}: end"
+  if [[ $operation == append ]] && grep -Fxq -e "$begin" -e "$old_begin" -- "$snapshot"; then
     echo "${marker^} already configured."
     return 0
   fi
   local rendered="$V4_TRANSACTION_DIR/hypr-config"
-  if [[ $operation != append ]] && grep -Fxq -e "$begin" -e "$end" -- "$snapshot"; then
-    if ! KVN_HYPR_PAYLOAD="$payload" gawk -v begin="$begin" -v end="$end" -v operation="$operation" '
-      $0 == begin {
+  if [[ $operation != append ]] && grep -Fxq -e "$begin" -e "$end" -e "$old_begin" -e "$old_end" -- "$snapshot"; then
+    if ! KVN_HYPR_PAYLOAD="$payload" gawk -v begin="$begin" -v end="$end" \
+      -v old_begin="$old_begin" -v old_end="$old_end" -v operation="$operation" '
+      $0 == begin || $0 == old_begin {
         if (found) exit 2
         found = managed = 1
+        expected_end = ($0 == begin ? end : old_end)
+        if (operation == "migrate") $0 = begin
       }
-      operation == "remove" && managed && $0 != end {
+      operation == "remove" && managed && $0 != end && $0 != old_end {
         block = block $0 RT
         if ($0 == ENVIRON["KVN_HYPR_PAYLOAD"]) legacy_rule = 1
         else if ($0 !~ /^[[:blank:]]*(--|$)/) other_rule = 1
         next
       }
-      $0 == end {
-        if (!managed) exit 2
+      $0 == end || $0 == old_end {
+        if (!managed || $0 != expected_end) exit 2
         managed = 0
         if (operation == "remove") {
           if (!legacy_rule || other_rule) printf "%s%s%s", block, $0, RT
           next
         }
+        $0 = end
       }
       operation == "migrate" && managed && /^[[:blank:]]*o[.]bind\(/ &&
         match($0, /[[:blank:]]*\)[[:blank:]]*$/) {
@@ -213,7 +220,7 @@ install_hyprland_keybinding() {
   read -r binding_command <<'EOF'
 [=[omarchy-shell shell listPlugins 2>/dev/null | jq -e 'any(.[]; .id == "yarikov.omakvn" and .enabled == true)' >/dev/null 2>&1 && omarchy-shell shell toggle yarikov.omakvn '{}' >/dev/null 2>&1 || gio launch "$HOME/.local/share/applications/kvn.desktop"]=]
 EOF
-  if grep -Fxq -- "-- kvn-tui keybinding: begin" "$target"; then
+  if grep -Exq -- '-- kvn(-tui)? keybinding: (begin|end)' "$target"; then
     edit_marker_block "$file" "$target" "keybinding" migrate "$binding_command"
     return
   fi
@@ -258,11 +265,11 @@ EOF
   fi
   echo "The selected shortcut will be explicitly replaced with hl.unbind()."
   printf -v block '%s\n%s\n%s\n%s\n%s' \
-    '-- kvn-tui keybinding: begin' \
+    '-- kvn keybinding: begin' \
     '-- Unbind the selected shortcut before assigning kvn.' \
     "hl.unbind(\"$binding_lua\")" \
     "o.bind(\"$binding_lua\", \"kvn VPN client\", $binding_command)" \
-    '-- kvn-tui keybinding: end'
+    '-- kvn keybinding: end'
   edit_marker_block "$file" "$target" "keybinding" append "$block"
 }
 

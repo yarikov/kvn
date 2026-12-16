@@ -103,7 +103,8 @@ remove_bar_entry() {
 
 remove_marker_block() {
   local file="$1" marker="$2" target tmp
-  local begin="-- kvn-tui ${marker}: begin" end="-- kvn-tui ${marker}: end"
+  local begin="-- kvn ${marker}: begin" end="-- kvn ${marker}: end"
+  local old_begin="-- kvn-tui ${marker}: begin" old_end="-- kvn-tui ${marker}: end"
   local parent="${file%/*}"
   [[ -f $file || -L $file || ( -d $parent && ! -x $parent ) ]] || return 0
   if ! target=$(readlink -e -- "$file") || [[ ! -f $target || ! -r $target ]]; then
@@ -111,7 +112,7 @@ remove_marker_block() {
     marker_skipped=1
     return 0
   fi
-  grep -Fxq -- "$begin" "$target" || return 0
+  grep -Fxq -e "$begin" -e "$end" -e "$old_begin" -e "$old_end" -- "$target" || return 0
   if [[ ! -w $(dirname -- "$target") ]]; then
     echo "Warning: cannot remove the kvn $marker from $file because its target directory is read-only." >&2
     marker_skipped=1
@@ -123,15 +124,25 @@ remove_marker_block() {
     return 0
   fi
   tmp=$(mktemp "${target}.tmp.XXXXXX")
-  if ! awk -v begin="$begin" -v end="$end" '
-    $0 == begin { if (skipping) { malformed = 1; exit } skipping = 1; held = 0; next }
-    $0 == end { if (!skipping) { malformed = 1; exit } skipping = 0; next }
+  if ! awk -v begin="$begin" -v end="$end" -v old_begin="$old_begin" -v old_end="$old_end" '
+    $0 == begin || $0 == old_begin {
+      if (skipping) exit 2
+      skipping = 1
+      expected_end = ($0 == begin ? end : old_end)
+      held = 0
+      next
+    }
+    $0 == end || $0 == old_end {
+      if (!skipping || $0 != expected_end) exit 2
+      skipping = 0
+      next
+    }
     skipping { next }
     held { print ""; held = 0 }
     $0 == "" { held = 1; next }
     { print }
     END {
-      if (malformed || skipping) exit 2
+      if (skipping) exit 2
       if (held) print ""
     }
   ' "$target" >"$tmp"; then

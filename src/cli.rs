@@ -438,17 +438,17 @@ fn clean_killswitch() -> Result<()> {
     )
 }
 
-fn sudo_user_socket_path(sudo_uid: Option<&str>) -> Option<PathBuf> {
+fn sudo_user_runtime_root(sudo_uid: Option<&str>) -> Option<PathBuf> {
     let uid = sudo_uid?.parse::<u32>().ok()?;
-    Some(PathBuf::from(format!("/run/user/{uid}/kvn-tui.sock")))
+    Some(PathBuf::from(format!("/run/user/{uid}")))
 }
 
 fn turn_off_daemon_setting(
     command: IpcCommand,
     settled: impl Fn(&StateSnapshot) -> Option<Result<()>>,
 ) -> Option<Result<()>> {
-    let path = sudo_user_socket_path(std::env::var("SUDO_UID").ok().as_deref())?;
-    let mut client = IpcClient::connect_at(&path).ok()?;
+    let runtime = sudo_user_runtime_root(std::env::var("SUDO_UID").ok().as_deref())?;
+    let mut client = IpcClient::connect_in(&runtime).ok()?;
     Some((|| {
         if matches!(settled(&fetch_snapshot(&mut client)?), Some(Ok(()))) {
             return Ok(());
@@ -531,7 +531,7 @@ fn validate_current_integration_privileges(
 fn attach_client() -> Result<IpcClient> {
     IpcClient::connect().context(
         "Cannot reach the kvn daemon. Start it with `kvn` or \
-         `systemctl --user start kvn-tui.service`.",
+         `systemctl --user start kvn.service`.",
     )
 }
 
@@ -565,7 +565,7 @@ fn ensure_snapshot_compatible(value: &serde_json::Value) -> Result<()> {
         daemon_version == env!("CARGO_PKG_VERSION")
             && ipc_version == u64::from(crate::ipc::IPC_VERSION)
             && value.get("config_issue").is_some(),
-        "running daemon {} (IPC {}) is incompatible with kvn {} (IPC {}); restart kvn-tui.service or open the TUI",
+        "running daemon {} (IPC {}) is incompatible with kvn {} (IPC {}); restart kvn.service or open the TUI",
         daemon_version,
         ipc_version,
         env!("CARGO_PKG_VERSION"),
@@ -1127,14 +1127,20 @@ esac
 
     fn backup_files(path: &Path) -> Vec<PathBuf> {
         let file_name = path.file_name().unwrap().to_string_lossy();
-        let prefix = format!("{file_name}.bak.before-kvn-tui");
+        let prefix = format!("{file_name}.bak.before-kvn");
         let mut backups = fs::read_dir(path.parent().unwrap())
             .unwrap()
             .filter_map(Result::ok)
             .filter_map(|entry| {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                (name == prefix || name.starts_with(&format!("{prefix}."))).then_some(entry.path())
+                name.strip_prefix(&prefix)
+                    .is_some_and(|suffix| {
+                        matches!(suffix, "" | "-tui")
+                            || suffix.starts_with('.')
+                            || suffix.starts_with("-tui.")
+                    })
+                    .then_some(entry.path())
             })
             .collect::<Vec<_>>();
         backups.sort();
@@ -1317,11 +1323,11 @@ esac
     #[test]
     fn clean_targets_the_invoking_users_daemon_socket() {
         assert_eq!(
-            sudo_user_socket_path(Some("1000")),
-            Some(PathBuf::from("/run/user/1000/kvn-tui.sock"))
+            sudo_user_runtime_root(Some("1000")),
+            Some(PathBuf::from("/run/user/1000"))
         );
-        assert_eq!(sudo_user_socket_path(Some("root")), None);
-        assert_eq!(sudo_user_socket_path(None), None);
+        assert_eq!(sudo_user_runtime_root(Some("root")), None);
+        assert_eq!(sudo_user_runtime_root(None), None);
     }
 
     #[test]
@@ -1631,8 +1637,8 @@ esac
     fn package_notices_prioritize_reboot_until_the_next_boot() {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
         for script in [
-            include_str!("../pkg/arch/kvn-tui.install"),
-            include_str!("../pkg/aur/kvn-tui.install"),
+            include_str!("../pkg/arch/kvn.install"),
+            include_str!("../pkg/aur/kvn.install"),
         ] {
             let root = tempfile::tempdir().unwrap();
             let output = ProcessCommand::new("bash")
@@ -2088,7 +2094,7 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
         assert!(manifest.contains("\"yarikov.omakvn\""));
 
         let bindings = fs::read_to_string(hypr.join("bindings.lua")).unwrap();
-        assert_eq!(bindings.matches("-- kvn-tui keybinding: begin").count(), 1);
+        assert_eq!(bindings.matches("-- kvn keybinding: begin").count(), 1);
         assert!(bindings.contains(r#"hl.unbind("SUPER + CTRL + K")"#));
         assert!(bindings.contains(r#"o.bind("SUPER + CTRL + K", "kvn VPN client", [=["#));
         let rules = fs::read_to_string(hypr.join("hyprland.lua")).unwrap();
@@ -2123,7 +2129,7 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
                 .file_name()
                 .unwrap()
                 .to_string_lossy()
-                .starts_with("shell.json.bak.before-kvn-tui.")
+                .starts_with("shell.json.bak.before-kvn.")
         );
         assert_eq!(backup_files(&hypr.join("bindings.lua")).len(), 1);
         assert!(backup_files(&hypr.join("hyprland.lua")).is_empty());
@@ -2186,7 +2192,7 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
         let updated = fs::read_to_string(&bindings).unwrap();
         assert!(updated.contains(r#"hl.unbind("SUPER + SHIFT + V")"#));
         assert!(updated.contains(r#"o.bind("SUPER + SHIFT + V", "kvn VPN client", [=["#));
-        assert!(updated.ends_with("-- kvn-tui keybinding: end\n-- personal shortcuts\n"));
+        assert!(updated.ends_with("-- kvn keybinding: end\n-- personal shortcuts\n"));
         assert!(!updated.contains("omarchy-launch-kvn-tui"));
         assert!(!legacy_launcher.exists());
         assert_eq!(backup_files(&legacy_launcher), vec![unrelated]);
@@ -2264,8 +2270,11 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
             .replace("manifest.json\" && test ", "manifest.json\" ] && [ ")
             .replace(" = ok || gio launch ", " = ok ] || gio launch ");
 
-        for previous in [summon, outdated.as_str()] {
-            let previous = current.replacen(command, previous, 1);
+        for previous in [
+            current.replace("-- kvn keybinding:", "-- kvn-tui keybinding:"),
+            current.replacen(command, summon, 1),
+            current.replacen(command, &outdated, 1),
+        ] {
             assert_ne!(previous, current);
             fs::write(&bindings, previous).unwrap();
 
@@ -2373,6 +2382,7 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
         for markers in [
             "-- kvn-tui window rule: begin\n",
             "-- kvn-tui window rule: end\n",
+            "-- kvn-tui window rule: begin\n-- kvn window rule: end\n",
             "-- kvn-tui window rule: begin\n-- kvn-tui window rule: end\n-- kvn-tui window rule: begin\n-- kvn-tui window rule: end\n",
         ] {
             let (root, home) = installer_fixture(4);
@@ -2449,7 +2459,7 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
                 assert_eq!(updated, personal);
             } else {
                 assert!(updated.starts_with(&original));
-                assert!(updated.contains(&format!("-- kvn-tui {marker}: begin\n")));
+                assert!(updated.contains(&format!("-- kvn {marker}: begin\n")));
             }
             let backups = backup_files(&config);
             assert_eq!(backups.len(), 1);
@@ -2820,10 +2830,14 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
         write_omarchy_v4_config(&home);
         let legacy = shell_config.with_file_name("shell.json.bak.before-kvn-tui");
         fs::write(&legacy, "legacy backup").unwrap();
+        let older = shell_config.with_file_name("shell.json.bak.before-kvn.20000101000000");
+        let newer = shell_config.with_file_name("shell.json.bak.before-kvn-tui.20000102000000");
+        fs::write(&older, "older").unwrap();
+        fs::write(&newer, "newer").unwrap();
 
         assert_success(&run_installer(&root, &home, "y\n\n"));
         assert!(legacy.is_file());
-        assert_eq!(backup_files(&shell_config).len(), 2);
+        assert_eq!(backup_files(&shell_config).len(), 4);
 
         for revision in 1..=5 {
             let mut shell: serde_json::Value =
@@ -2831,6 +2845,10 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
             shell["test_revision"] = revision.into();
             fs::write(&shell_config, serde_json::to_vec_pretty(&shell).unwrap()).unwrap();
             assert_success(&run_installer(&root, &home, ""));
+            if revision == 3 {
+                assert!(!older.exists());
+                assert!(newer.exists());
+            }
         }
 
         let backups = backup_files(&shell_config);
@@ -3036,15 +3054,18 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
             -- kvn-tui keybinding: begin\n\
             o.bind(\"SUPER + V\", \"clipboard\", \"clipse\")\n\
             -- personal code after the broken block\n";
-        fs::write(&bindings, original).unwrap();
-
-        let output = run_omarchy_removal(&root, &home);
-
-        assert_success(&output);
-        assert_eq!(fs::read_to_string(&bindings).unwrap(), original);
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("unpaired kvn keybinding markers")
-        );
+        for malformed in [
+            original,
+            "-- kvn-tui keybinding: begin\n-- personal code\n-- kvn keybinding: end\n",
+        ] {
+            fs::write(&bindings, malformed).unwrap();
+            let output = run_omarchy_removal(&root, &home);
+            assert_success(&output);
+            assert_eq!(fs::read_to_string(&bindings).unwrap(), malformed);
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("unpaired kvn keybinding markers")
+            );
+        }
     }
 
     #[test]
@@ -3093,7 +3114,7 @@ o.window("^org\\.omarchy\\.kvn-tui$", { tag = "+floating-window" })
         let omarchy = home.join(".config/omarchy");
         write_omarchy_v4_config(&home);
         let legacy = omarchy.join("shell.json.bak.before-kvn-tui");
-        let timestamped = omarchy.join("shell.json.bak.before-kvn-tui.20260821143012");
+        let timestamped = omarchy.join("shell.json.bak.before-kvn.20260821143012");
         let unrelated = omarchy.join("shell.json.bak.before-kvn-tui.notes");
         fs::write(&legacy, "legacy").unwrap();
         fs::write(&timestamped, "timestamped").unwrap();

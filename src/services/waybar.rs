@@ -2,6 +2,7 @@ use crate::app::model::{AppState, Model};
 use crate::singbox::process_handle::{STOP_GRACE_PERIOD, signal_process};
 use anyhow::{Context, Result};
 use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub fn write_state(model: &Model) {
@@ -35,21 +36,18 @@ pub fn clear_state() {
     {
         tracing::warn!("state clear failed: {e:#}");
     }
-    remove_legacy_state();
 }
 
 // TODO: drop the legacy state.json fallback once upgrades from releases that
 // wrote ~/.config/kvn-tui/state.json are no longer supported.
-fn remove_legacy_state() {
-    let Some(path) = crate::paths::legacy_state_json_path() else {
-        return;
-    };
-    match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            tracing::warn!("Failed to remove legacy state file {path:?}: {e}");
-        }
-        _ => {}
+pub(crate) fn legacy_state_at(path: &Path) -> Option<AppState> {
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
     }
+    let bytes = std::fs::read(path).ok()?;
+    let state: AppState = serde_json::from_slice(&bytes).ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    (serde_json::to_value(&state).ok()? == json).then_some(state)
 }
 
 fn write_state_to(state: &AppState, path: impl AsRef<std::path::Path>) -> Result<()> {
@@ -68,7 +66,7 @@ pub fn read_state() -> AppState {
     match crate::paths::state_json_path() {
         Ok(path) if path.exists() => read_state_from(&path),
         _ => crate::paths::legacy_state_json_path()
-            .map(read_state_from)
+            .and_then(|path| legacy_state_at(&path))
             .unwrap_or_default(),
     }
 }
@@ -323,10 +321,21 @@ mod tests {
         .unwrap();
 
         assert_eq!(read_state().singbox_pid, Some(4321));
+        let personal = crate::paths::config_dir().unwrap().join("state.json");
+        std::fs::create_dir_all(personal.parent().unwrap()).unwrap();
+        write_state_to(&AppState::default(), &personal).unwrap();
+        let original = std::fs::read(&personal).unwrap();
+        crate::paths::migration::Migration::inspect()
+            .unwrap()
+            .unwrap()
+            .apply(config.path())
+            .unwrap();
+        assert!(!legacy.exists());
+        assert_eq!(read_state().singbox_pid, Some(4321));
 
         clear_state();
 
-        assert!(!legacy.exists());
+        assert_eq!(std::fs::read(&personal).unwrap(), original);
         assert!(crate::paths::state_json_path().unwrap().exists());
         assert_eq!(read_state().singbox_pid, None);
     }

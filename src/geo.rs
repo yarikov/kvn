@@ -624,7 +624,7 @@ mod tests {
     ) {
         let guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
+        let _state = crate::test_helpers::EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let gm = GeoManager::new().unwrap();
         (guard, dir, gm)
     }

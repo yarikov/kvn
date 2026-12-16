@@ -1,6 +1,6 @@
 ---
 name: create-pull-request
-description: Create a GitHub pull request for kvn-tui after validating the branch, diff, and repository rules. Use when asked to open, create, or publish a PR; do not use for merely drafting PR text or reviewing an existing PR.
+description: Create a GitHub pull request for kvn after validating the branch, diff, and repository rules. Use when asked to open, create, or publish a PR; do not use for merely drafting PR text or reviewing an existing PR.
 ---
 
 # Create Pull Request

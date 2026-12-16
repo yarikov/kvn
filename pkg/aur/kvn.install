@@ -54,7 +54,7 @@ print_service_enable_notice() {
     echo "======================================================================"
     echo "Run as your regular user (without sudo):"
     echo
-    echo "  systemctl --user enable --now kvn-tui.service"
+    echo "  systemctl --user enable --now kvn.service"
     echo
     echo "If you set up polkit or the kill switch, reboot once after setup"
     echo "to activate the new groups before connecting."
@@ -84,7 +84,7 @@ print_daemon_restart_notice() {
     echo "The running kvn daemon still uses the previous version. Open kvn, which"
     echo "restarts it and reconnects, or run as your regular user (without sudo):"
     echo
-    echo "  systemctl --user restart kvn-tui.service"
+    echo "  systemctl --user restart kvn.service"
     echo
 }
 

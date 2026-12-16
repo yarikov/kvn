@@ -105,6 +105,7 @@ fn collect(root: &Path) -> Vec<Check> {
         )),
     }
 
+    checks.extend(check_migration());
     checks.extend(check_config());
     checks.extend(check_daemon());
     checks.push(check_clipboard());
@@ -290,6 +291,24 @@ fn unresolved_config_directory() -> Check {
     )
 }
 
+fn check_migration() -> Option<Check> {
+    match crate::paths::migration::Migration::inspect() {
+        Ok(None) => None,
+        Ok(Some(plan)) => Some(Check::warning(
+            format!("Legacy directory remains at {}", plan.legacy.display()),
+            if plan.has_config() {
+                "Open kvn to migrate your files. If startup fails, check the kvn.service journal."
+            } else {
+                "Check for logs or geo files left behind after migration."
+            },
+        )),
+        Err(error) => Some(Check::failure(
+            format!("{error:#}"),
+            "Resolve the migration problem before starting kvn.",
+        )),
+    }
+}
+
 fn check_config() -> Vec<Check> {
     let (Ok(paths), Some(routing_path)) = (ConfigPaths::current(), crate::paths::routing_path())
     else {
@@ -431,12 +450,16 @@ fn check_rule_order(config: &Config, routing: &RoutingConfig) -> Option<Check> {
         .last_connected_profile
         .and_then(|id| config.profiles.iter().find(|profile| profile.id == id))
         .or(config.profiles.first())?;
-    let states = crate::geo::GeoManager::new()
-        .ok()?
-        .states(&crate::route_plan::active_rule_sets(
-            &config.settings,
-            routing,
-        ));
+    let states = if crate::paths::geo_dir().is_dir() {
+        crate::geo::GeoManager::new()
+            .ok()?
+            .states(&crate::route_plan::active_rule_sets(
+                &config.settings,
+                routing,
+            ))
+    } else {
+        Default::default()
+    };
     let warning = crate::singbox::config::rule_order_dns_warning(
         profile,
         &config.settings,
@@ -464,7 +487,7 @@ fn check_daemon() -> Vec<Check> {
         )),
     }
 
-    let stale = autostart_wants_dir()
+    let stale = crate::systemd::autostart_wants_dir()
         .map(|dir| stale_autostart_units(&dir))
         .unwrap_or_default();
     for unit_name in stale {
@@ -474,16 +497,16 @@ fn check_daemon() -> Vec<Check> {
         ));
     }
 
-    match crate::ipc::socket_path() {
+    match crate::ipc::reachable_socket() {
         Err(error) => checks.push(Check::failure(
             format!("daemon IPC path is unavailable: {error}"),
             "Run kvn from a desktop user session with XDG_RUNTIME_DIR set.",
         )),
-        Ok(path) if crate::ipc::is_daemon_running() => checks.push(Check::pass(format!(
+        Ok(Some(path)) => checks.push(Check::pass(format!(
             "daemon IPC socket is reachable: {}",
             path.display()
         ))),
-        Ok(_) => checks.push(Check::warning(
+        Ok(None) => checks.push(Check::warning(
             "daemon IPC socket is not reachable",
             format!(
                 "Start it with `systemctl --user start {unit}`; kvn can also start it on demand."
@@ -491,10 +514,6 @@ fn check_daemon() -> Vec<Check> {
         )),
     }
     checks
-}
-
-fn autostart_wants_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("systemd/user/default.target.wants"))
 }
 
 fn stale_autostart_units(wants_dir: &Path) -> Vec<String> {
@@ -1260,10 +1279,30 @@ mod tests {
     }
 
     #[test]
-    fn rule_order_check_counts_only_downloaded_rule_sets() {
+    fn migration_report_distinguishes_pending_files_from_conflicts() {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let _xdg = EnvGuard::set("XDG_CONFIG_HOME", dir.path());
+        let old = dir.path().join("kvn-tui");
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("profiles.json"), "original").unwrap();
+        let pending = check_migration().unwrap();
+        assert_eq!(pending.level, Level::Warning);
+        assert!(pending.message.contains(old.to_str().unwrap()));
+        let new = dir.path().join("kvn");
+        fs::create_dir(&new).unwrap();
+        fs::write(new.join("profiles.json"), "edited").unwrap();
+        let conflict = check_migration().unwrap();
+        assert_eq!(conflict.level, Level::Failure);
+        assert!(conflict.message.contains("kvn-tui/profiles.json"));
+        assert!(conflict.message.contains("kvn/profiles.json"));
+    }
+
+    #[test]
+    fn rule_order_check_counts_only_downloaded_rule_sets() {
+        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _state = EnvGuard::set("XDG_STATE_HOME", dir.path());
         let mut config = crate::test_helpers::saved_config();
         config
             .profiles

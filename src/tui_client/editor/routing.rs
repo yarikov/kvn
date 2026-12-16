@@ -128,7 +128,7 @@ fn edit_routing(
     contents: String,
     line: Option<usize>,
 ) -> Result<EditorOutcome> {
-    let path = crate::paths::ensure_kvn_runtime_dir()?
+    let path = crate::paths::ensure_runtime_dir()?
         .join(format!("routing-edit-{}.json", std::process::id()));
     crate::atomic_write::write(&path, contents.as_bytes())
         .context("Failed to create editor snapshot")?;

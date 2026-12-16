@@ -69,17 +69,17 @@ The rules behind each gate live in § Testing Patterns, § Coverage Policy, and 
 | `ui` | `src/ui.rs`, `src/ui/layout.rs`, `src/ui/widgets.rs`, `src/ui/styles.rs`, `src/ui/palette.rs`, `src/ui/icons.rs`, `src/ui/nav.rs`, `src/ui/help.rs` | ratatui rendering (used by TUI client only), layout splits, widget definitions, palette-driven `Theme`, Nerd Font / Unicode icon sets selected by `settings.icons`, navigation helpers, and the Help overlay's rows per `HelpContext` |
 | `ui::layout` submodules | `src/ui/layout.rs` + `src/ui/layout/` | Layout facade and one submodule per pane or overlay; see [`src/ui/AGENTS.md`](src/ui/AGENTS.md) § Module Layout |
 | `palette` | `src/ui/palette.rs`, `themes/*.toml`, `build.rs` | 22 vendored Omarchy palettes; `build.rs` compiles `themes/*.toml` into a `BUNDLED` static at compile time (no runtime TOML parsing) |
-| `config` | `src/config.rs`, `src/config/profile.rs`, `src/config/routing.rs`, `src/config/subscription.rs`, `src/config/json_pointer.rs`, `src/config/merge.rs` + `src/config/merge/resolution.rs`, `src/config/recovery.rs` | JSON config I/O (`profiles.json` and `settings.json`, each loaded, validated and saved on its own, with an older combined `profiles.json` split settings-first), profile and subscription struct definitions, subscription fetcher; `routing` is `~/.config/kvn-tui/routing.json` (`RoutingConfig`: the declared rule-sets, created with the defaults, checked on load); `merge` is the UUID-aware three-way merge and `merge::resolution` builds the `YOUR EDIT` / `CURRENT` conflict document; `recovery` preserves and rotates copies in `recovery/` (three per kind); `json_pointer::JsonIndex` indexes every RFC 6901 pointer of a JSON text in one pass and answers its line (exact, or the nearest present ancestor) |
+| `config` | `src/config.rs`, `src/config/profile.rs`, `src/config/routing.rs`, `src/config/subscription.rs`, `src/config/json_pointer.rs`, `src/config/merge.rs` + `src/config/merge/resolution.rs`, `src/config/recovery.rs` | JSON config I/O (`profiles.json` and `settings.json`, each loaded, validated and saved on its own, with an older combined `profiles.json` split settings-first), profile and subscription struct definitions, subscription fetcher; `routing` is `~/.config/kvn/routing.json` (`RoutingConfig`: the declared rule-sets, created with the defaults, checked on load); `merge` is the UUID-aware three-way merge and `merge::resolution` builds the `YOUR EDIT` / `CURRENT` conflict document; `recovery` preserves and rotates copies in `recovery/` (three per kind); `json_pointer::JsonIndex` indexes every RFC 6901 pointer of a JSON text in one pass and answers its line (exact, or the nearest present ancestor) |
 | `config::profile` submodules | `src/config/profile/{diagnostic,json_schema,protocol,protocol_options,protocol_config,tls,entry,schedule,subscription,routing,settings,settings_document,profiles_document,schema,migrate,dns}.rs`, `src/config/profile/share_link{.rs,/parse.rs,/encode.rs,/finalmask.rs}` | One persisted type per submodule, behind a `pub use` facade; see [`src/config/AGENTS.md`](src/config/AGENTS.md) § Module Layout |
 | `singbox` | `src/singbox.rs`, `src/singbox/config.rs`, `src/singbox/outbound.rs`, `src/singbox/runner.rs`, `src/singbox/clash_api.rs`, `src/singbox/process_handle.rs` | Process lifecycle: allocate a free Clash API port, write temp config, run `sing-box check`, spawn `sing-box run`, retry a lost port race, stop on disconnect (SIGTERM, then SIGKILL after `STOP_GRACE_PERIOD`); Clash API client for live traffic stats; `Child` wrapper carrying the process's Clash API port |
 | `geo` | `src/geo.rs` | The `RuleSet` entity (tag, geoip/geosite kind, URL), the default catalog `routing.json` starts from, and the tags of each region's rule-sets; downloads and caches them for sing-box routing, with the source URL of each file in `metadata.json` |
 | `route_plan` | `src/route_plan.rs` | Pure translation of the routing mode into a `RoutePlan` (ordered rule-set → outbound entries, private-network rule, `final`, fallback) and the list of rule-sets the current settings need |
-| `paths` | `src/paths.rs` | Every file path kvn uses: config (`~/.config/kvn-tui/`), state (`$XDG_STATE_HOME/kvn/`) and both runtime namespaces (`$XDG_RUNTIME_DIR/kvn-tui/`, `$XDG_RUNTIME_DIR/kvn/`) |
+| `paths` | `src/paths.rs`, `src/paths/migration.rs` | Every file path kvn uses: config (`~/.config/kvn/`), state (`$XDG_STATE_HOME/kvn/`) and runtime (`$XDG_RUNTIME_DIR/kvn/`) |
 | `atomic_write` | `src/atomic_write.rs` | Atomic file write helper (write `.tmp` + fsync + rename + parent-dir fsync) |
 | `runtime_lock` | `src/runtime_lock.rs` | `flock`-based exclusive lock on a runtime file, optionally waiting for the holder to release it; backs the daemon's single-instance lock |
 | `net` | `src/net.rs` | Free loopback port allocation (bind `127.0.0.1:0`, read the OS-assigned port, drop the listener) for the Clash API control port and the profile-test SOCKS5 port |
 | `http` | `src/http.rs` | `retry_interrupted`: repeats a ureq request interrupted by a signal (`EINTR`) before its response arrives, within the request's deadline — a socket read with a timeout is never restarted after a signal handler, even with `SA_RESTART`; body reads need no retry, since `std::io::Read::read_to_end` repeats interrupted reads itself; used by subscription and geo downloads |
-| `systemd` | `src/systemd.rs` | The daemon's systemd user unit name and its restart helper, so a unit rename lands in one place |
+| `systemd` | `src/systemd.rs` | The daemon's systemd user unit name and the migration of its autostart link |
 | `onboarding` | `src/onboarding.rs` | First-run tour: the ordered `OnboardingStep` cards, their handoff screen and copyable command, the persisted `OnboardingState` and the session-local `OnboardingProgress`, the `IntegrationSetup` / `SetupState` the protection cards render, plus the grandfathering load for installs that predate the tour |
 | `waybar` | `src/services/waybar.rs` | Read/write `state.json` for waybar integration and crash recovery |
 | `suspend` | `src/services/suspend.rs` | D-Bus listener for `systemd-logind` `PrepareForSleep` signals (zbus) |
@@ -88,7 +88,7 @@ The rules behind each gate live in § Testing Patterns, § Coverage Policy, and 
 | `killswitch` | `src/services/killswitch.rs` | nftables helper integration: enable/disable systemd unit, flush handshake exceptions left by older daemons, reconcile state on startup |
 | `services` | `src/services.rs`, `src/services/log_tailer.rs`, `src/services/waybar.rs`, `src/services/suspend.rs` | Background services: waybar state I/O and the suspend watcher (daemon), the log tailer (TUI client), and the app-log writer |
 | `clipboard` | `src/tui_client/clipboard.rs` | System clipboard integration; auto-detects Wayland (`wl-paste` / `wl-copy`) or X11 (`xclip`, falls back to `xsel`); reads the clipboard for `p` and sends it to the daemon as `IpcCommand::Paste` (parsed in `update/paste.rs`), and writes it for `y` |
-| `editor` | `src/tui_client/editor.rs`, `src/tui_client/editor/{retry,routing}.rs` | Launch `$EDITOR` / `$VISUAL` on a private snapshot (`$XDG_RUNTIME_DIR/kvn-tui/profiles-edit-<pid>.json`, or `$XDG_RUNTIME_DIR/kvn/routing-edit-<pid>.json` for `routing.json` from Settings › Routing), temporarily restore the terminal; `editor/routing.rs` is the `routing.json` session; `retry` is the error screen that offers another pass or cancellation |
+| `editor` | `src/tui_client/editor.rs`, `src/tui_client/editor/{retry,routing}.rs` | Launch `$EDITOR` / `$VISUAL` on a private snapshot (`$XDG_RUNTIME_DIR/kvn/profiles-edit-<pid>.json`, or `$XDG_RUNTIME_DIR/kvn/routing-edit-<pid>.json` for `routing.json` from Settings › Routing), temporarily restore the terminal; `editor/routing.rs` is the `routing.json` session; `retry` is the error screen that offers another pass or cancellation |
 | `input` | `src/tui_client/input.rs` | Terminal input: Kitty keyboard protocol for layout-independent shortcuts, mouse capture, unbuffered reads |
 | `browser` | `src/tui_client/browser.rs` | Opens the donation page and GitHub repository with `xdg-open` |
 | `theme_watch` | `src/tui_client/theme_watch.rs` | Resolves `settings.theme` slug to a `Theme` (with `"omarchy"` sentinel falling back to `tokyo-night`); watches Omarchy's XDG state current-theme directory and emits `Msg::ThemeChanged`; no-op when Omarchy isn't installed |
@@ -215,7 +215,7 @@ Rules of thumb:
 
 ### Naming
 - Modules are snake_case (`singbox`, not `sing_box`).
-- The binary and crate name is `kvn`. The package also installs `/usr/bin/kvn-tui` as a legacy symlink to it; the systemd unit, the AUR package `kvn-tui-bin` and the paths in § Configuration Paths keep the `kvn-tui` name until the rebrand moves them.
+- The binary and crate name is `kvn`. The package also installs `/usr/bin/kvn-tui` as a legacy symlink to it; the old user unit name `kvn-tui.service` is a symlink to `kvn.service` during the transition.
 
 ### Module Files
 - Use the **new Rust module style**: a module `foo` with submodules lives in `src/foo.rs` (parent) and `src/foo/bar.rs` (children). Do **not** create `src/foo/mod.rs`; that is the old style and is not used in this project.
@@ -323,11 +323,10 @@ If you need to add a new side effect from `update`, add a new `Effect` variant, 
 
 ## Configuration Paths
 
-The existing `kvn-tui` paths below are retained for compatibility. Use `kvn`
-instead of `kvn-tui` in the path of every new file or directory; do not add new
-filesystem resources under the legacy `kvn-tui` namespace. The exceptions are
-`routing.json` and `settings.json`, which sit next to `profiles.json` and move
-with the config directory.
+Use `kvn` for every new path. Under `daemon.lock`, before loading settings or
+creating directories for logs and geo, the daemon moves the legacy
+`~/.config/kvn-tui/` data without replacing existing entries. Clients try
+`$XDG_RUNTIME_DIR/kvn-tui.sock` only if the new socket is unreachable.
 
 Keep documentation synchronized with code changes. When a filesystem path,
 persistent file, runtime file, command, configuration field, or user-visible
@@ -337,22 +336,22 @@ Any added, removed, or changed CLI command, option, or output updates
 
 | Resource | Path |
 |----------|------|
-| Profiles & subscriptions | `~/.config/kvn-tui/profiles.json` |
-| Settings (legacy namespace by exception, moves with the config directory) | `~/.config/kvn-tui/settings.json` |
-| Rule-sets (legacy namespace by exception, moves with the config directory) | `~/.config/kvn-tui/routing.json` |
-| Geo rule-sets | `~/.config/kvn-tui/geo/` |
-| sing-box log | `~/.config/kvn-tui/logs/sing-box.log` |
-| App log | `~/.config/kvn-tui/logs/app.log` |
-| Temp sing-box config | `$XDG_RUNTIME_DIR/kvn-tui/singbox.json` |
-| Latency-test configs | `$XDG_RUNTIME_DIR/kvn-tui/test-<uuid>.json` |
-| Editor snapshot | `$XDG_RUNTIME_DIR/kvn-tui/profiles-edit-<pid>.json` |
+| Profiles & subscriptions | `~/.config/kvn/profiles.json` |
+| Settings | `~/.config/kvn/settings.json` |
+| Rule-sets | `~/.config/kvn/routing.json` |
+| Geo rule-sets | `$XDG_STATE_HOME/kvn/geo/` |
+| sing-box log | `$XDG_STATE_HOME/kvn/logs/sing-box.log` |
+| App log | `$XDG_STATE_HOME/kvn/logs/app.log` |
+| Temp sing-box config | `$XDG_RUNTIME_DIR/kvn/sing-box.json` |
+| Latency-test configs | `$XDG_RUNTIME_DIR/kvn/test-<uuid>.json` |
+| Editor snapshot | `$XDG_RUNTIME_DIR/kvn/profiles-edit-<pid>.json` |
 | Settings editor snapshot | `$XDG_RUNTIME_DIR/kvn/settings-edit-<pid>.json` |
 | Routing editor snapshot | `$XDG_RUNTIME_DIR/kvn/routing-edit-<pid>.json` |
-| IPC socket (daemon ↔ TUI) | `$XDG_RUNTIME_DIR/kvn-tui.sock` |
+| IPC socket (daemon ↔ TUI) | `$XDG_RUNTIME_DIR/kvn/daemon.sock` |
 | First-run tour progress | `$XDG_STATE_HOME/kvn/onboarding.json` |
 | Support prompt schedule | `$XDG_STATE_HOME/kvn/support-prompt.json` |
-| sing-box cache (fake-IP map) | `$XDG_STATE_HOME/kvn/singbox-cache.db` |
-| Recovery copies (3 per kind) | `~/.config/kvn-tui/recovery/profiles.json.{before-migration,invalid,conflict,conflict-invalid}-*`, `settings.json.{invalid,conflict,conflict-invalid}-*`, `routing.json.{invalid,conflict-invalid}-*` |
+| sing-box cache (fake-IP map) | `$XDG_STATE_HOME/kvn/sing-box-cache.db` |
+| Recovery copies (3 per kind) | `~/.config/kvn/recovery/profiles.json.{before-migration,invalid,conflict,conflict-invalid}-*`, `settings.json.{invalid,conflict,conflict-invalid}-*`, `routing.json.{invalid,conflict-invalid}-*` |
 | Daemon instance lock | `$XDG_RUNTIME_DIR/kvn/daemon.lock` |
 | Runtime state (waybar, crash recovery) | `$XDG_RUNTIME_DIR/kvn/state.json` |
 | Editor JSON Schema | `$XDG_RUNTIME_DIR/kvn/profiles.schema.json` |
