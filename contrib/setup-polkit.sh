@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-RULE_FILE="/etc/polkit-1/rules.d/49-kvn-tui.rules"
-GROUP_NAME="kvn-tui"
+RULE_FILE="/etc/polkit-1/rules.d/49-kvn-sbx.rules"
+GROUP_NAME="kvn-sbx"
 STAMP_DIR="/var/lib/kvn/integrations"
 STAMP_FILE="$STAMP_DIR/polkit.sha256"
 RULE_SOURCE="${1:?missing embedded polkit rule source}"
@@ -58,8 +58,11 @@ if [[ "$REFRESH" == "1" || ! -f "$STAMP_FILE" ]] ||
     chmod 644 "$STAMP_FILE"
 fi
 
+if [[ "$REFRESH" != 1 ]]; then
+    rm -f -- /etc/polkit-1/rules.d/49-kvn-tui.rules
+fi
 echo "$RULE_MESSAGE"
 if [[ "$ADDED_TO_GROUP" == "1" ]]; then
     echo "User '$USER_NAME' was added to '$GROUP_NAME'."
-    echo "Reboot to activate the kvn-tui group."
+    echo "Reboot to activate the kvn-sbx group."
 fi

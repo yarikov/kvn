@@ -1,0 +1,2 @@
+Defaults!/usr/lib/kvn-tui/killswitch-helper.sh env_reset, secure_path="/usr/sbin:/usr/bin"
+%kvn-killswitch ALL=(root) NOPASSWD: /usr/lib/kvn-tui/killswitch-helper.sh

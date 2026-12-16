@@ -1,9 +1,9 @@
+use super::integration_groups::{GroupStatus, IntegrationGroups};
 use anyhow::{Context, Result, bail};
 use std::process::Command;
 
 const HELPER: &str = crate::integration_files::KILLSWITCH_HELPER_PATH;
-const UNIT: &str = "kvn-tui-killswitch.service";
-const INTEGRATION_GROUP: &str = "kvn-tui";
+const UNIT: &str = "kvn-killswitch.service";
 
 fn helper_present() -> bool {
     std::path::Path::new(HELPER).is_file()
@@ -42,8 +42,13 @@ fn run_helper(args: &[&str]) -> Result<()> {
 }
 
 pub fn apply(enabled: bool) -> Result<()> {
+    if crate::integration_files::legacy_killswitch_installed(std::path::Path::new("/")) {
+        bail!(
+            "kill switch migration is incomplete; run `sudo kvn refresh --killswitch --polkit --if-outdated`"
+        );
+    }
     if enabled && helper_present() {
-        ensure_integration_group_ready(integration_group_status())?;
+        ensure_integration_group_ready(IntegrationGroups::probe().kill_switch)?;
     }
     if !enabled && !helper_present() && !helper_needed_to_disable(is_active().ok()) {
         return Ok(());
@@ -55,58 +60,23 @@ fn helper_needed_to_disable(active: Option<bool>) -> bool {
     active != Some(false)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IntegrationGroup {
-    Active,
-    PendingActivation,
-    NotMember,
-}
-
-fn ensure_integration_group_ready(status: Option<IntegrationGroup>) -> Result<()> {
+fn ensure_integration_group_ready(status: Option<GroupStatus>) -> Result<()> {
     match status {
-        Some(IntegrationGroup::PendingActivation) => {
-            bail!("reboot to activate the `kvn-tui` group")
+        Some(GroupStatus::PendingActivation) => {
+            bail!("reboot to activate the `kvn-killswitch` group")
         }
-        Some(IntegrationGroup::NotMember) => bail!(
-            "the current user is not in the `kvn-tui` group; run `sudo kvn setup --killswitch`, then reboot"
+        Some(GroupStatus::NotMember) => bail!(
+            "the current user is not in the `kvn-killswitch` group; run `sudo kvn setup --killswitch`, then reboot"
         ),
-        Some(IntegrationGroup::Active) | None => Ok(()),
+        Some(GroupStatus::Active) | None => Ok(()),
     }
-}
-
-pub(crate) fn integration_group_status() -> Option<IntegrationGroup> {
-    let active = id_output(&["-Gn"])?;
-    if group_list_includes_integration_group(&active) {
-        return Some(IntegrationGroup::Active);
-    }
-    let username = id_output(&["-un"])?;
-    let username = std::str::from_utf8(&username).ok()?.trim();
-    let configured_groups = id_output(&["-Gn", username])?;
-    Some(
-        if group_list_includes_integration_group(&configured_groups) {
-            IntegrationGroup::PendingActivation
-        } else {
-            IntegrationGroup::NotMember
-        },
-    )
-}
-
-fn id_output(args: &[&str]) -> Option<Vec<u8>> {
-    let output = Command::new("id").args(args).output().ok()?;
-    output.status.success().then_some(output.stdout)
-}
-
-fn group_list_includes_integration_group(output: &[u8]) -> bool {
-    String::from_utf8_lossy(output)
-        .split_whitespace()
-        .any(|group| group == INTEGRATION_GROUP)
 }
 
 pub fn is_active() -> Result<bool> {
     let output = Command::new("systemctl")
         .arg("is-active")
         .arg("--quiet")
-        .arg(UNIT)
+        .args([UNIT, "kvn-tui-killswitch.service"])
         .output()
         .context("failed to spawn systemctl")?;
     classify_active_exit_code(output.status.code()).with_context(|| {
@@ -132,8 +102,8 @@ fn classify_active_exit_code(code: Option<i32>) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::{
-        IntegrationGroup, classify_active_exit_code, ensure_integration_group_ready,
-        group_list_includes_integration_group, helper_needed_to_disable,
+        GroupStatus, classify_active_exit_code, ensure_integration_group_ready,
+        helper_needed_to_disable,
     };
 
     #[test]
@@ -153,29 +123,19 @@ mod tests {
     }
 
     #[test]
-    fn integration_group_requires_an_exact_group_name() {
-        assert!(group_list_includes_integration_group(
-            b"users wheel kvn-tui\n"
-        ));
-        assert!(!group_list_includes_integration_group(
-            b"users wheel kvn-tui-old\n"
-        ));
-    }
-
-    #[test]
     fn inactive_integration_group_has_actionable_error() {
-        assert!(ensure_integration_group_ready(Some(IntegrationGroup::Active)).is_ok());
+        assert!(ensure_integration_group_ready(Some(GroupStatus::Active)).is_ok());
         assert!(ensure_integration_group_ready(None).is_ok());
 
-        let pending = ensure_integration_group_ready(Some(IntegrationGroup::PendingActivation))
+        let pending = ensure_integration_group_ready(Some(GroupStatus::PendingActivation))
             .unwrap_err()
             .to_string();
-        assert_eq!(pending, "reboot to activate the `kvn-tui` group");
+        assert_eq!(pending, "reboot to activate the `kvn-killswitch` group");
 
-        let missing = ensure_integration_group_ready(Some(IntegrationGroup::NotMember))
+        let missing = ensure_integration_group_ready(Some(GroupStatus::NotMember))
             .unwrap_err()
             .to_string();
-        assert!(missing.contains("not in the `kvn-tui` group"));
+        assert!(missing.contains("not in the `kvn-killswitch` group"));
         assert!(missing.contains("sudo kvn setup --killswitch"));
     }
 }

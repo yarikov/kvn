@@ -11,6 +11,7 @@ use crate::config::profile::{Config, ConfigFile};
 use crate::config::routing::{RoutingConfig, RoutingProblem};
 use crate::config::{ConfigPaths, ConfigSource};
 use crate::onboarding::{IntegrationSetup, SetupState};
+use crate::services::integration_groups::{GroupStatus, IntegrationGroups};
 
 const MIN_SINGBOX_VERSION: (u64, u64, u64) = (1, 14, 0);
 const LEGACY_AUR_PACKAGE_LICENSE: &str = "usr/share/licenses/kvn-tui-bin/LICENSE";
@@ -555,6 +556,12 @@ fn check_killswitch(root: &Path) -> Check {
         crate::integration_files::KILLSWITCH_HELPER_PATH,
     );
     let path = helper.as_path();
+    if crate::integration_files::legacy_killswitch_installed(root) {
+        return Check::failure(
+            "kill switch migration is incomplete",
+            "Run `sudo kvn refresh --killswitch --polkit --if-outdated`.",
+        );
+    }
     if !path.is_file() {
         return Check::optional("kill switch is not installed (optional)");
     }
@@ -580,9 +587,7 @@ fn check_killswitch(root: &Path) -> Check {
     {
         return check;
     }
-    if let Some(check) =
-        check_killswitch_session(crate::services::killswitch::integration_group_status())
-    {
+    if let Some(check) = check_killswitch_session(IntegrationGroups::probe().kill_switch) {
         return check;
     }
 
@@ -597,7 +602,7 @@ fn check_killswitch(root: &Path) -> Check {
         }
         Ok(_) => Check::warning(
             "kill switch helper is installed but passwordless authorization is unavailable",
-            "Run `sudo kvn setup --killswitch`, then reboot to activate the `kvn-tui` group.",
+            "Run `sudo kvn setup --killswitch`, then reboot to activate the `kvn-killswitch` group.",
         ),
         Err(_) => Check::warning(
             "kill switch helper is installed but `sudo` could not be executed",
@@ -618,20 +623,16 @@ fn outdated_killswitch_check(outdated: Vec<&str>) -> Option<Check> {
     })
 }
 
-fn check_killswitch_session(
-    status: Option<crate::services::killswitch::IntegrationGroup>,
-) -> Option<Check> {
-    use crate::services::killswitch::IntegrationGroup;
-
+fn check_killswitch_session(status: Option<GroupStatus>) -> Option<Check> {
     match status? {
-        IntegrationGroup::Active => None,
-        IntegrationGroup::PendingActivation => Some(Check::warning(
-            "kill switch is installed but the current session does not include the `kvn-tui` group",
-            "Reboot to activate the `kvn-tui` group.",
+        GroupStatus::Active => None,
+        GroupStatus::PendingActivation => Some(Check::warning(
+            "kill switch is installed but the current session does not include the `kvn-killswitch` group",
+            "Reboot to activate the `kvn-killswitch` group.",
         )),
-        IntegrationGroup::NotMember => Some(Check::warning(
-            "kill switch is installed but the current user is not in the `kvn-tui` group",
-            "Run `sudo kvn setup --killswitch`, then reboot to activate the `kvn-tui` group.",
+        GroupStatus::NotMember => Some(Check::warning(
+            "kill switch is installed but the current user is not in the `kvn-killswitch` group",
+            "Run `sudo kvn setup --killswitch`, then reboot to activate the `kvn-killswitch` group.",
         )),
     }
 }
@@ -646,8 +647,13 @@ enum PolkitStatus {
     GroupPendingActivation,
 }
 
-fn polkit_status() -> PolkitStatus {
-    polkit_status_for(crate::services::killswitch::integration_group_status())
+fn polkit_status(root: &Path) -> PolkitStatus {
+    let group = IntegrationGroups::probe().polkit;
+    let status = polkit_status_for(group);
+    if matches!(status, PolkitStatus::Denied { .. }) && polkit_reboot_pending(root, group) {
+        return PolkitStatus::GroupPendingActivation;
+    }
+    status
 }
 
 fn polkit_action_registered(action: &str) -> Result<bool> {
@@ -663,7 +669,7 @@ fn polkit_action_registered(action: &str) -> Result<bool> {
         .any(|id| id == action))
 }
 
-fn polkit_status_for(group: Option<crate::services::killswitch::IntegrationGroup>) -> PolkitStatus {
+fn polkit_status_for(group: Option<GroupStatus>) -> PolkitStatus {
     let Some(identity) = polkit_process_identity() else {
         return PolkitStatus::IdentityUnknown;
     };
@@ -700,18 +706,38 @@ fn polkit_status_for(group: Option<crate::services::killswitch::IntegrationGroup
             }
         }
     }
-    if group == Some(crate::services::killswitch::IntegrationGroup::PendingActivation) {
+    if group == Some(GroupStatus::PendingActivation) {
         return PolkitStatus::GroupPendingActivation;
     }
     PolkitStatus::Ready
 }
 
-pub(crate) fn polkit_authorization_denied() -> bool {
-    matches!(polkit_status(), PolkitStatus::Denied { .. })
+fn polkit_reboot_pending(root: &Path, group: Option<GroupStatus>) -> bool {
+    group == Some(GroupStatus::PendingActivation)
+        && crate::integration_files::polkit_rule_state(root)
+            == crate::integration_files::StampState::Current
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutoConnectBlock {
+    PendingReboot,
+    Denied,
+}
+
+pub(crate) fn auto_connect_block(root: &Path) -> Option<AutoConnectBlock> {
+    let group = IntegrationGroups::probe().polkit;
+    if !matches!(polkit_status_for(group), PolkitStatus::Denied { .. }) {
+        return None;
+    }
+    Some(if polkit_reboot_pending(root, group) {
+        AutoConnectBlock::PendingReboot
+    } else {
+        AutoConnectBlock::Denied
+    })
 }
 
 pub(crate) fn polkit_readiness() -> Result<()> {
-    polkit_readiness_from(polkit_status())
+    polkit_readiness_from(polkit_status(Path::new("/")))
 }
 
 fn polkit_readiness_from(status: PolkitStatus) -> Result<()> {
@@ -730,24 +756,25 @@ fn polkit_readiness_from(status: PolkitStatus) -> Result<()> {
             anyhow::bail!("polkit authorization could not be verified: {error}")
         }
         PolkitStatus::GroupPendingActivation => {
-            anyhow::bail!("reboot to activate the `kvn-tui` group")
+            anyhow::bail!("reboot to activate the `kvn-sbx` group")
         }
     }
 }
 
 pub(crate) fn integration_setup(root: &Path) -> IntegrationSetup {
-    let group = crate::services::killswitch::integration_group_status();
+    let groups = IntegrationGroups::probe();
     IntegrationSetup {
         polkit: polkit_setup_state_from(
-            polkit_status_for(group),
+            polkit_status_for(groups.polkit),
             crate::integration_files::polkit_rule_state(root),
-            group,
+            groups.polkit,
         ),
-        kill_switch: killswitch_setup_state_from(killswitch_files_installed(root), group),
-        group_active: matches!(
-            group,
-            Some(crate::services::killswitch::IntegrationGroup::Active)
+        kill_switch: killswitch_setup_state_from(
+            killswitch_files_installed(root),
+            groups.kill_switch,
         ),
+        polkit_group_active: groups.polkit == Some(GroupStatus::Active),
+        kill_switch_group_active: groups.kill_switch == Some(GroupStatus::Active),
     }
 }
 
@@ -763,10 +790,9 @@ fn killswitch_files_installed(root: &Path) -> bool {
 fn polkit_setup_state_from(
     status: PolkitStatus,
     rule: crate::integration_files::StampState,
-    group: Option<crate::services::killswitch::IntegrationGroup>,
+    group: Option<GroupStatus>,
 ) -> SetupState {
     use crate::integration_files::StampState;
-    use crate::services::killswitch::IntegrationGroup;
 
     // NOTE: a denial is one reboot away only while the group itself is pending.
     // With the group active the rule is simply not effective, and a user who is
@@ -775,8 +801,7 @@ fn polkit_setup_state_from(
     match status {
         PolkitStatus::Ready => SetupState::Ready,
         PolkitStatus::GroupPendingActivation | PolkitStatus::Denied { .. }
-            if rule == StampState::Current
-                && group == Some(IntegrationGroup::PendingActivation) =>
+            if rule == StampState::Current && group == Some(GroupStatus::PendingActivation) =>
         {
             SetupState::PendingReboot
         }
@@ -784,25 +809,20 @@ fn polkit_setup_state_from(
     }
 }
 
-fn killswitch_setup_state_from(
-    files_installed: bool,
-    group: Option<crate::services::killswitch::IntegrationGroup>,
-) -> SetupState {
-    use crate::services::killswitch::IntegrationGroup;
-
+fn killswitch_setup_state_from(files_installed: bool, group: Option<GroupStatus>) -> SetupState {
     if !files_installed {
         return SetupState::Missing;
     }
     match group {
-        Some(IntegrationGroup::Active) => SetupState::Ready,
-        Some(IntegrationGroup::PendingActivation) => SetupState::PendingReboot,
-        Some(IntegrationGroup::NotMember) | None => SetupState::Missing,
+        Some(GroupStatus::Active) => SetupState::Ready,
+        Some(GroupStatus::PendingActivation) => SetupState::PendingReboot,
+        Some(GroupStatus::NotMember) | None => SetupState::Missing,
     }
 }
 
 fn check_polkit(root: &Path) -> Check {
     polkit_check(
-        polkit_status(),
+        polkit_status(root),
         crate::integration_files::polkit_rule_state(root),
     )
 }
@@ -831,7 +851,7 @@ fn polkit_check(status: PolkitStatus, rule: crate::integration_files::StampState
         ),
         PolkitStatus::Denied { action } => Check::warning(
             format!("passwordless polkit authorization is missing for {action}"),
-            "Run `sudo kvn setup --polkit`, then reboot to activate the `kvn-tui` group.",
+            "Run `sudo kvn setup --polkit`, then reboot to activate the `kvn-sbx` group.",
         ),
         PolkitStatus::CheckFailed { action, error } => Check::warning(
             format!("polkit authorization for {action} could not be checked: {error}"),
@@ -847,8 +867,8 @@ fn polkit_outdated_check() -> Check {
 
 fn polkit_group_pending_check() -> Check {
     Check::warning(
-        "polkit rule is installed but the current session does not include the `kvn-tui` group",
-        "Reboot to activate the `kvn-tui` group.",
+        "polkit rule is installed but the current session does not include the `kvn-sbx` group",
+        "Reboot to activate the `kvn-sbx` group.",
     )
 }
 
@@ -1318,21 +1338,19 @@ mod tests {
 
     #[test]
     fn kill_switch_session_check_requires_active_integration_group() {
-        use crate::services::killswitch::IntegrationGroup;
+        assert!(check_killswitch_session(Some(GroupStatus::Active)).is_none());
 
-        assert!(check_killswitch_session(Some(IntegrationGroup::Active)).is_none());
-
-        let check = check_killswitch_session(Some(IntegrationGroup::PendingActivation)).unwrap();
+        let check = check_killswitch_session(Some(GroupStatus::PendingActivation)).unwrap();
         assert_eq!(check.level, Level::Warning);
         assert!(check.message.contains("current session"));
         assert_eq!(
             check.remedy.as_deref(),
-            Some("Reboot to activate the `kvn-tui` group.")
+            Some("Reboot to activate the `kvn-killswitch` group.")
         );
 
-        let check = check_killswitch_session(Some(IntegrationGroup::NotMember)).unwrap();
+        let check = check_killswitch_session(Some(GroupStatus::NotMember)).unwrap();
         assert_eq!(check.level, Level::Warning);
-        assert!(check.message.contains("not in the `kvn-tui` group"));
+        assert!(check.message.contains("not in the `kvn-killswitch` group"));
         assert!(
             check
                 .remedy
@@ -1537,7 +1555,7 @@ mod tests {
         assert_eq!(check.level, Level::Warning);
         assert_eq!(
             check.remedy.as_deref(),
-            Some("Run `sudo kvn setup --polkit`, then reboot to activate the `kvn-tui` group.")
+            Some("Run `sudo kvn setup --polkit`, then reboot to activate the `kvn-sbx` group.")
         );
         executable(dir.path(), "pkcheck", "echo unavailable >&2; exit 127");
         assert_eq!(check_polkit().level, Level::Warning);
@@ -1585,14 +1603,13 @@ mod tests {
         assert!(check.message.contains("current session"));
         assert_eq!(
             check.remedy.as_deref(),
-            Some("Reboot to activate the `kvn-tui` group.")
+            Some("Reboot to activate the `kvn-sbx` group.")
         );
     }
 
     #[test]
     fn polkit_setup_state_claims_a_pending_reboot_only_for_a_pending_group() {
         use crate::integration_files::StampState;
-        use crate::services::killswitch::IntegrationGroup;
 
         let unverifiable = [
             PolkitStatus::IdentityUnknown,
@@ -1603,9 +1620,9 @@ mod tests {
             },
         ];
         for group in [
-            Some(IntegrationGroup::Active),
-            Some(IntegrationGroup::PendingActivation),
-            Some(IntegrationGroup::NotMember),
+            Some(GroupStatus::Active),
+            Some(GroupStatus::PendingActivation),
+            Some(GroupStatus::NotMember),
             None,
         ] {
             for stamp in [
@@ -1628,7 +1645,7 @@ mod tests {
             }
 
             let installed = match group {
-                Some(IntegrationGroup::PendingActivation) => SetupState::PendingReboot,
+                Some(GroupStatus::PendingActivation) => SetupState::PendingReboot,
                 _ => SetupState::Missing,
             };
             for status in [
@@ -1653,12 +1670,10 @@ mod tests {
 
     #[test]
     fn killswitch_setup_state_follows_the_group_once_the_files_are_installed() {
-        use crate::services::killswitch::IntegrationGroup;
-
         for group in [
-            Some(IntegrationGroup::Active),
-            Some(IntegrationGroup::PendingActivation),
-            Some(IntegrationGroup::NotMember),
+            Some(GroupStatus::Active),
+            Some(GroupStatus::PendingActivation),
+            Some(GroupStatus::NotMember),
             None,
         ] {
             assert_eq!(
@@ -1669,15 +1684,15 @@ mod tests {
         }
 
         assert_eq!(
-            killswitch_setup_state_from(true, Some(IntegrationGroup::Active)),
+            killswitch_setup_state_from(true, Some(GroupStatus::Active)),
             SetupState::Ready
         );
         assert_eq!(
-            killswitch_setup_state_from(true, Some(IntegrationGroup::PendingActivation)),
+            killswitch_setup_state_from(true, Some(GroupStatus::PendingActivation)),
             SetupState::PendingReboot
         );
         assert_eq!(
-            killswitch_setup_state_from(true, Some(IntegrationGroup::NotMember)),
+            killswitch_setup_state_from(true, Some(GroupStatus::NotMember)),
             SetupState::Missing
         );
         assert_eq!(killswitch_setup_state_from(true, None), SetupState::Missing);
@@ -1705,11 +1720,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _path = EnvGuard::set("PATH", dir.path());
 
-        assert!(!polkit_authorization_denied());
+        let root = current_polkit_root();
+        let block = || auto_connect_block(root.path());
+        assert_eq!(block(), None);
         executable(dir.path(), "pkcheck", "exit 2");
-        assert!(polkit_authorization_denied());
+        assert_eq!(block(), Some(AutoConnectBlock::Denied));
+        executable(
+            dir.path(),
+            "id",
+            r#"case "$*" in
+                -Gn) echo kvn-killswitch ;;
+                -un) echo alice ;;
+                "-Gn alice") echo kvn-killswitch kvn-sbx ;;
+            esac"#,
+        );
+        assert_eq!(block(), Some(AutoConnectBlock::PendingReboot));
+        assert_eq!(
+            polkit_status(root.path()),
+            PolkitStatus::GroupPendingActivation
+        );
+        assert_eq!(
+            auto_connect_block(dir.path()),
+            Some(AutoConnectBlock::Denied)
+        );
         executable(dir.path(), "pkcheck", "exit 127");
-        assert!(!polkit_authorization_denied());
+        assert_eq!(block(), None);
     }
 
     #[test]
@@ -1775,6 +1810,19 @@ mod tests {
             check.remedy.as_deref(),
             Some("Run `sudo kvn setup --killswitch`.")
         );
+    }
+
+    #[test]
+    fn legacy_unit_without_new_helper_reports_incomplete_migration() {
+        let root = tempfile::tempdir().unwrap();
+        let unit = root
+            .path()
+            .join("etc/systemd/system/kvn-tui-killswitch.service");
+        fs::create_dir_all(unit.parent().unwrap()).unwrap();
+        fs::write(unit, "old unit").unwrap();
+        let check = check_killswitch(root.path());
+        assert_eq!(check.level, Level::Failure);
+        assert!(check.remedy.unwrap().contains("kvn refresh"));
     }
 
     #[test]

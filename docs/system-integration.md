@@ -67,15 +67,15 @@ shell are rejected. Polkit and the kill switch may be handled together with
 
 The command:
 
-- creates the dedicated system group `kvn-tui` and adds the invoking user if
+- creates the dedicated system group `kvn-sbx` and adds the invoking user if
   necessary;
-- writes `/etc/polkit-1/rules.d/49-kvn-tui.rules` with mode `0644`;
+- writes `/etc/polkit-1/rules.d/49-kvn-sbx.rules` with mode `0644`;
 - records the rule's SHA-256 in `/var/lib/kvn/integrations/polkit.sha256`
   (mode `0644`), because the polkit rules directory is not readable by
   regular users;
 - leaves polkit to reload the changed rule automatically.
 
-The rule allows every member of `kvn-tui` to perform these actions without an
+The rule allows every member of `kvn-sbx` to perform these actions without an
 authentication prompt:
 
 - `org.freedesktop.resolve1.set-dns-servers`
@@ -90,8 +90,8 @@ authentication prompt:
   auto-connect checks verify this permission when polkit lists the action.
 
 No NetworkManager actions are granted. This authorization is group-wide and is
-not restricted to the kvn process. After being added to `kvn-tui`, reboot
-to activate the `kvn-tui` group.
+not restricted to the kvn process. After being added to `kvn-sbx`, reboot
+to activate the `kvn-sbx` group.
 
 To remove the rule:
 
@@ -99,15 +99,14 @@ To remove the rule:
 sudo kvn clean --polkit
 ```
 
-Cleanup preserves the group while the kill switch still uses it. If neither
-integration remains, cleanup removes the now-unused group and its membership
-records automatically. Auto-connect is turned off in kvn settings: immediately
-if the daemon is running, otherwise on its next start.
+Cleanup removes `kvn-sbx` and its membership records. The kill switch keeps
+its own group and permissions. If the daemon is running, it turns off
+auto-connect immediately. Otherwise it does so on its next start.
 
-Auto-connect depends on this rule. Whenever the daemon starts with
-auto-connect on but polkit denies kvn the DNS actions — the rule is missing, or
-the `kvn-tui` group is not active yet — it turns auto-connect off before
-connecting.
+If polkit denies access to DNS at startup, the daemon turns off auto-connect
+before connecting. If the current rule is installed and the session is only
+waiting for `kvn-sbx` membership to take effect, the daemon skips that
+connection attempt and keeps auto-connect enabled for the next boot.
 
 ## Kill switch setup
 
@@ -116,17 +115,17 @@ sudo kvn setup --killswitch
 ```
 
 The command requires `nftables`, adds the invoking user to the dedicated
-`kvn-tui` group when needed, and installs:
+`kvn-killswitch` group when needed, and installs:
 
 | Path | Owner / mode | Purpose |
 |------|--------------|---------|
-| `/etc/kvn-tui/killswitch.nft` | `root`, `0644` | nftables ruleset |
-| `/usr/lib/kvn-tui/killswitch-helper.sh` | `root:root`, `0755` | Validating privileged helper |
-| `/etc/systemd/system/kvn-tui-killswitch.service` | `root`, `0644` | System kill-switch unit |
-| `/etc/sudoers.d/kvn-tui-killswitch` | `root:root`, `0440` | Restricted NOPASSWD rule |
+| `/etc/kvn/killswitch.nft` | `root`, `0644` | nftables ruleset |
+| `/usr/lib/kvn/killswitch-helper.sh` | `root:root`, `0755` | Validating privileged helper |
+| `/etc/systemd/system/kvn-killswitch.service` | `root`, `0644` | System kill-switch unit |
+| `/etc/sudoers.d/kvn-killswitch` | `root:root`, `0440` | Restricted NOPASSWD rule |
 | `/var/lib/kvn/integrations/killswitch-sudoers.sha256` | `root`, `0644` | SHA-256 of the installed sudoers rule |
 
-The sudoers rule permits members of `kvn-tui` to invoke only the fixed helper
+The sudoers rule permits members of `kvn-killswitch` to invoke only the fixed helper
 path without a password. The root-owned helper rejects unknown operations and
 accepts only:
 
@@ -148,7 +147,7 @@ physical network while the kill switch is active.
 
 Toggling the kill switch with `Shift+K` runs `systemctl enable --now` or
 `disable --now`; an enabled kill switch therefore loads again at boot.
-Enabling fails with `reboot to activate the kvn-tui group` until the group
+Enabling fails with `reboot to activate the kvn-killswitch group` until the group
 membership added by setup is active, and with a pointer to
 `sudo kvn setup --killswitch` when the user is not in the group. When the
 daemon starts, it sets `settings.kill_switch` to match whether the unit is
@@ -165,10 +164,64 @@ sudo kvn clean --killswitch
 ```
 
 If the active unit cannot be stopped, cleanup aborts before removing its files.
-The command preserves the `kvn-tui` group while the polkit integration still
-uses it. If neither integration remains, cleanup removes the group and its
-membership records automatically. The kill switch is turned off in kvn
-settings: immediately if the daemon is running, otherwise on its next start.
+Cleanup removes `kvn-killswitch` and its membership records. The polkit rule
+and `kvn-sbx` remain intact. If the daemon is running, it turns off the kill
+switch in kvn settings immediately. Otherwise it does so on its next start.
+
+## Upgrading from kvn-tui
+
+The package runs `kvn refresh` to migrate installed integrations. When only
+one integration uses `kvn-tui`, kvn renames the group and keeps its members
+and numeric ID. Polkit uses `kvn-sbx` and the kill switch uses `kvn-killswitch`.
+
+The sing-box DNS rule moves directly from `49-kvn-tui.rules` to
+`49-kvn-sbx.rules`. kvn installs the new rule before removing the old one.
+
+When both use `kvn-tui`, kvn keeps the old ID for `kvn-killswitch` so running
+processes retain access to the helper. It copies the members to `kvn-sbx`
+once. The old name disappears when kvn renames the group. Subsequent
+refreshes leave the two membership lists independent.
+
+**Reboot before opening kvn if the package asks you to.** The TUI may
+restart the old daemon and reconnect immediately. Until the new DNS group
+is active, polkit may prompt for a password several times. Restarting the
+daemon alone keeps the group list of the existing systemd user manager.
+During the split, kvn creates `/run/kvn-sbx-reboot-required` so a switch from
+`kvn-tui-bin` to `kvn-bin` in the same boot repeats the warning. A reboot or
+`sudo kvn clean --polkit` clears the marker.
+
+A manual Cargo build does not run the package hooks. To migrate only the
+integrations already installed, run the new binary from the repository root
+after building it and reboot if prompted.
+
+```bash
+sudo ./target/release/kvn refresh --killswitch --polkit --if-outdated
+```
+
+With a manual installation in `/usr/local/bin`, use `sudo /usr/local/bin/kvn`
+with the same arguments. Either `setup --polkit` or `setup --killswitch`
+first migrates all legacy integrations that use the shared group. It then
+installs or repairs the selected integration and adds the invoking user to
+its group if needed.
+
+If kvn reports a group conflict, resolve it and retry
+`sudo kvn refresh --killswitch --polkit --if-outdated`.
+
+The kill switch moves from `kvn-tui-killswitch.service` to
+`kvn-killswitch.service`. Boot enablement and current activity transfer
+independently. When protection is active, kvn starts the new unit and checks
+the `inet kvn_killswitch` table before stopping the old unit and retiring
+`inet kvn_tui_killswitch`. The package does not restart the VPN daemon.
+If migration stops partway through, rerun the same refresh command. Until
+it finishes, the new daemon checks both units and refuses to toggle a
+partially migrated kill switch.
+
+Upgrades keep `/usr/lib/kvn-tui/killswitch-helper.sh` as a compatibility
+link to the new helper. On those installations the sudoers rule explicitly
+allows both paths to the same helper. A running 0.39.0 daemon still checks for the old
+group name **before** enabling protection. Open the updated `kvn` before
+toggling the kill switch so the daemon picks up the new name. Cleanup removes
+the link along with both generations of files.
 
 ## Outdated integrations
 
@@ -180,10 +233,10 @@ and differ from the new release, records their stamps, and reloads an active
 kill switch. These files belong to kvn, so changes made to them by hand are
 overwritten, and a kill switch with any of its files present gets all of them
 back; remove an integration with `kvn clean` instead. A polkit rule from before
-kvn 0.28 grants the `network` group rather than `kvn-tui`, so replacing it
+kvn 0.28 grants the `network` group rather than `kvn-sbx`, so replacing it
 would take the access away; the upgrade leaves it alone, and `kvn doctor` keeps
 suggesting `sudo kvn setup --polkit`. Integrations that are not installed stay
-that way, and group membership does not change. The Omarchy integration lives
+that way. After migration, refresh leaves group membership unchanged. The Omarchy integration lives
 in each user's files and is not refreshed.
 
 `kvn doctor` compares the installed kill-switch helper, ruleset, and unit with
@@ -323,8 +376,8 @@ it:
 1. Stops that user's kvn daemon and its sing-box process. The
    `kvn-tui.service` user unit stays enabled.
 2. Removes the kill switch and then the polkit rule, exactly as
-   `clean --killswitch` and `clean --polkit` do, including the `kvn-tui` group
-   and the `/var/lib/kvn` stamps.
+   `clean --killswitch` and `clean --polkit` do, including both integration
+   groups and the `/var/lib/kvn` stamps.
 3. Removes the Omarchy integration and its backups exactly as `clean --omarchy`
    does, running as that user so every edited file keeps its owner. The step,
    and its mention in the confirmation prompt, is skipped when no trace of the

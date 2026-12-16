@@ -110,8 +110,9 @@ You’ll need a VPN share link or subscription URL from your provider.
 ### Polkit setup (optional)
 
 > [!IMPORTANT]
-> This setup and the kill switch setup below both add your user to the
-> dedicated `kvn-tui` group; reboot once afterwards to activate it.
+> Polkit setup adds your user to `kvn-sbx` for DNS management. Kill switch
+> setup adds you to `kvn-killswitch`. If you install both, one reboot after
+> both commands activates both memberships.
 
 Polkit lets kvn auto-connect and reconnect without authentication prompts. Set
 it up:

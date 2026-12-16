@@ -6,6 +6,12 @@ Upgrade `kvn` through your usual package manager:
 yay -Syu
 ```
 
+> [!IMPORTANT]
+> If the package reports **reboot before opening kvn**, reboot first.
+> This also applies when switching AUR packages from `kvn-tui-bin` to
+> `kvn-bin`. Restarting the daemon alone leaves the new DNS group inactive
+> and reconnecting can trigger repeated password prompts.
+
 A running daemon keeps the previous version until it restarts. Opening `kvn`
 restarts it and reconnects the current profile; without the TUI, restart it
 yourself:
@@ -17,6 +23,27 @@ systemctl --user restart kvn-tui.service
 Until then, `kvn connect`, `kvn toggle` and the other one-shot commands refuse
 to talk to the outdated daemon. Run `kvn doctor` if an upgrade needs
 attention.
+
+## v0.40.0
+
+The package moves existing members of `kvn-tui` to a separate group for
+each installed integration. Polkit uses `kvn-sbx` for DNS management and the
+kill switch uses `kvn-killswitch`. If both are installed, the kill switch keeps
+the old group ID. Reboot once to activate the new DNS group in your session.
+If only one integration is installed, it keeps the old group ID.
+
+The kill switch keeps its current state and its boot setting. You can leave
+the VPN connected during the upgrade. If a reboot is required, wait until
+after rebooting to open `kvn`. Otherwise, open the updated TUI before toggling
+the kill switch because the old daemon checks the previous group name.
+
+For a manual Cargo installation, [refresh the installed integrations](system-integration.md#upgrading-from-kvn-tui)
+with the new binary before opening `kvn`.
+
+If the package reports a migration failure, run `kvn doctor` and follow
+[the recovery instructions](system-integration.md#upgrading-from-kvn-tui).
+The pre-0.28 polkit rule for `network` remains in place. To replace that
+rule, run `sudo kvn setup --polkit` and reboot if prompted.
 
 ## v0.37.0
 
