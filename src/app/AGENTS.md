@@ -87,23 +87,18 @@ This guide extends the root [`AGENTS.md`](../../AGENTS.md), whose rules apply he
   daemon restart mid-tour resumes it on the persisted step via
   `IpcCommand::CheckOnboarding`, which `update/onboarding.rs::resume` answers.
 - **The protection cards follow their setup state.** `Shift+A` and `Shift+K` are
-  useless until `sudo kvn setup --polkit` / `--killswitch` has run *and* the
-  `kvn-tui` group both of them gate on is active. So each card renders its tail
-  from `Model::integration_setup`: `SetupState::Missing` → `First, set up …` +
-  the copyable command, closing with `Reboot once, then press …` or, when
-  `group_active` is already true, just `Then press …` — a session that is already
-  in the group needs no reboot, because the sudoers and polkit rules both key on
-  it. `PendingReboot` → `… setup is complete. Reboot once to activate it, then
-  press …`; `Ready` → just `Press …`. `group_active` lives on `IntegrationSetup`
-  rather than in `SetupState` because it is one property of the session shared by
-  both cards.
-  `doctor::integration_setup` produces the whole struct from the existing signals
-  (`polkit_status` + `integration_files::polkit_rule_state` for polkit, the
-  installed helper + `outdated_killswitch_files` + `killswitch::integration_group_status`
-  for the kill switch and for `group_active`; the Omarchy card reads
+  available after setup and activation of the corresponding group. Auto-connect
+  uses `kvn-sbx` for polkit and the kill switch uses `kvn-killswitch`.
+  Each card reads its own `SetupState` and session flag from `IntegrationSetup`
+  (`polkit_group_active` or `kill_switch_group_active`). A missing setup shows
+  the copyable command and asks for a reboot only if that group is inactive.
+  `PendingReboot` asks for a reboot and `Ready` shows the shortcut.
+  `doctor::integration_setup` combines polkit authorization and the rule stamp
+  for DNS, and the installed helper and `outdated_killswitch_files` for the
+  kill switch. It checks each group's membership separately. The Omarchy card reads
   `Model::omakvn`, the plugin state every snapshot carries, and is re-probed
-  with `Effect::CheckOmakvn` instead), with the pure `polkit_setup_state_from` /
-  `killswitch_setup_state_from` mappings owning the rules: an unverifiable polkit
+  with `Effect::CheckOmakvn`. The pure functions `polkit_setup_state_from` and
+  `killswitch_setup_state_from` classify readiness. An unverifiable polkit
   answer reads as `Missing`, because re-running a setup command is harmless while
   claiming it is done is not, and a polkit denial reads as `PendingReboot` only
   while the group itself is pending activation — with the group already active
@@ -133,11 +128,9 @@ This guide extends the root [`AGENTS.md`](../../AGENTS.md), whose rules apply he
   timestamp let the very next tick fire a second probe. Ordinary daemons never
   pay for any of it: outside the tour no card is open and the startup probe is
   skipped.
-  `doctor::integration_setup` resolves the `kvn-tui` group once per probe and
-  threads it into `polkit_status_for` as well as both classifiers, so one `id`
-  answer serves the whole struct and the two integrations cannot disagree about
-  the session; the classifiers themselves stay separate, since their readiness
-  criteria differ.
+  `doctor::integration_setup` calls `IntegrationGroups::probe` once. Both
+  classifiers use the same session and configured group lists, and only the
+  polkit membership goes to `polkit_status_for`.
 - **The `Omarchy` card has two texts.** Without the plugin it shows
   `kvn setup --omarchy`; with it (installed during the tour — the card itself
   cannot be dropped mid-process, see above) it confirms `kvn is integrated with
@@ -238,8 +231,8 @@ This guide extends the root [`AGENTS.md`](../../AGENTS.md), whose rules apply he
 - `settings.auto_connect` (persisted in `settings.json`) controls whether the app reconnects to the last used profile on startup.
 - `settings.last_connected_profile` stores the UUID of the most recently connected profile. It is persisted in `profiles.json`, not `settings.json`, because it names a profile; in memory and in the IPC snapshot it stays in `settings`. It is updated in `update/connection.rs` on `Msg::Connected` and saved via `Effect::PersistConfirmedProfiles`.
 - `Model::new()` calls `resolve_startup_state()` to check `auto_connect` + `last_connected_profile`. If both are set and the profile exists, the model starts in `ConnectionState::Connecting` with that profile pre-selected, and sets the `Connection` status `Auto-connecting to {name}…`; it is set before any TUI attaches, so no toast shows it.
-- The user can toggle `auto_connect` at runtime with the `Shift+A` keybinding, the Connection settings overlay, or IPC `SetAutoConnect`. Disabling saves immediately. Enabling first emits `Effect::CheckAutoConnectPolkit` (with `Model::auto_connect_pending` set): the daemon runs `doctor::polkit_readiness()` and replies with `Msg::AutoConnectPolkitChecked`. The flag is flipped and saved only when passwordless polkit is set up and the `kvn-tui` group is active in the daemon's session; otherwise auto-connect stays off and the reason is shown as an error toast and written to the app log.
-- `sudo kvn clean --polkit` / `--killswitch` connect to the invoking user's daemon (`/run/user/$SUDO_UID/kvn-tui.sock`) and send `SetAutoConnect`/`SetKillSwitch { enabled: false }`, so the daemon saves the config as the user. If the daemon is not running, startup reconciliation handles it: `reconcile_kill_switch_state` for the kill switch, and `reconcile_auto_connect_state` turns auto-connect off (before the first tick connects) when `doctor::polkit_authorization_denied()`.
+- The user can toggle `auto_connect` at runtime with the `Shift+A` keybinding, the Connection settings overlay, or IPC `SetAutoConnect`. Disabling saves immediately. Enabling first emits `Effect::CheckAutoConnectPolkit` (with `Model::auto_connect_pending` set): the daemon runs `doctor::polkit_readiness()` and replies with `Msg::AutoConnectPolkitChecked`. The flag is flipped and saved only when passwordless polkit is set up and the `kvn-sbx` group is active in the daemon's session; otherwise auto-connect stays off and the reason is shown as an error toast and written to the app log.
+- `sudo kvn clean --polkit` / `--killswitch` connect to the invoking user's daemon (`/run/user/$SUDO_UID/kvn-tui.sock`) and send `SetAutoConnect`/`SetKillSwitch { enabled: false }`, so the daemon saves the config as the user. If the daemon is not running, startup reconciliation handles it: `reconcile_kill_switch_state` for the kill switch, and `reconcile_auto_connect_state` turns auto-connect off (before the first tick connects) when `doctor::auto_connect_block` returns `Denied`. For `PendingReboot`, cancel only the startup attempt and keep the saved preference.
 
 ## Kill Switch and Background Work
 

@@ -40,7 +40,9 @@ pub struct IntegrationSetup {
     #[serde(default)]
     pub kill_switch: SetupState,
     #[serde(default)]
-    pub group_active: bool,
+    pub polkit_group_active: bool,
+    #[serde(default)]
+    pub kill_switch_group_active: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

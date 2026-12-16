@@ -1,3 +1,4 @@
+pub mod integration_groups;
 pub mod killswitch;
 pub mod log_tailer;
 pub mod suspend;

@@ -307,7 +307,40 @@ fn killswitch_setup_command() -> std::process::Command {
             crate::integration_files::KILLSWITCH_HELPER,
             crate::integration_files::KILLSWITCH_RULESET,
             crate::integration_files::KILLSWITCH_UNIT,
-            crate::integration_files::KILLSWITCH_SUDOERS,
+            crate::integration_files::killswitch_sudoers(Path::new("/")),
+        ],
+    )
+}
+
+fn lock_system_integrations() -> Result<std::fs::File> {
+    let directory = Path::new("/var/lib/kvn");
+    std::fs::create_dir_all(directory)?;
+    let lock = std::fs::File::open(directory)?;
+    lock.lock().context("Failed to lock system integrations")?;
+    Ok(lock)
+}
+
+fn migrate_integrations(root: &Path, polkit: bool, killswitch: bool, setup: bool) -> Result<()> {
+    use crate::integration_files as files;
+
+    let Some(migration) = files::pending_migration(root, polkit, killswitch, setup) else {
+        return Ok(());
+    };
+
+    run_embedded_script(
+        "migrate-integrations.sh",
+        include_str!("../contrib/migrate-integrations.sh"),
+        &[
+            if migration.polkit { "1" } else { "0" },
+            if migration.killswitch { "1" } else { "0" },
+            include_str!("../contrib/setup-polkit.sh"),
+            include_str!("../contrib/setup-killswitch.sh"),
+            files::POLKIT_RULE,
+            files::KILLSWITCH_HELPER,
+            files::KILLSWITCH_RULESET,
+            files::KILLSWITCH_UNIT,
+            files::killswitch_sudoers(root),
+            if setup { "setup" } else { "refresh" },
         ],
     )
 }
@@ -320,6 +353,8 @@ fn refresh_integrations(polkit: bool, killswitch: bool, if_outdated: bool) -> Re
         "refreshing system integrations requires root privileges; run `sudo kvn refresh`"
     );
     let root = Path::new("/");
+    let _lock = lock_system_integrations()?;
+    migrate_integrations(root, polkit, killswitch, false)?;
     let mut failures = Vec::new();
     if killswitch
         && let Err(e) = refresh_integration(
@@ -874,8 +909,10 @@ pub fn try_run_from_parsed(cli: &Cli) -> Option<Result<()>> {
                     "setup",
                 )?;
                 if *omarchy {
-                    install_omarchy()?;
+                    return install_omarchy();
                 }
+                let _lock = lock_system_integrations()?;
+                migrate_integrations(Path::new("/"), *polkit, *killswitch, true)?;
                 if *polkit {
                     install_polkit()?;
                 }
@@ -912,6 +949,9 @@ pub fn try_run_from_parsed(cli: &Cli) -> Option<Result<()>> {
                 if *omarchy || *omarchy_backups {
                     clean_omarchy()?;
                 }
+                let _lock = (*polkit || *killswitch)
+                    .then(lock_system_integrations)
+                    .transpose()?;
                 if *killswitch {
                     clean_killswitch()?;
                     report_daemon_setting_off(
@@ -1560,6 +1600,10 @@ esac
     fn embedded_system_scripts_have_valid_bash_syntax() {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
         for (name, script) in [
+            (
+                "migrate-integrations",
+                include_str!("../contrib/migrate-integrations.sh"),
+            ),
             ("setup-polkit", include_str!("../contrib/setup-polkit.sh")),
             (
                 "setup-killswitch",
@@ -1584,13 +1628,112 @@ esac
     }
 
     #[test]
-    fn cleanup_scripts_remove_group_only_after_both_integrations_are_gone() {
+    fn package_notices_prioritize_reboot_until_the_next_boot() {
+        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        for script in [
+            include_str!("../pkg/arch/kvn-tui.install"),
+            include_str!("../pkg/aur/kvn-tui.install"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let output = ProcessCommand::new("bash")
+                .current_dir(root.path())
+                .env(
+                    "installer",
+                    script
+                        .replace("/usr/bin/kvn refresh", "kvn refresh")
+                        .replace("/usr/share/", "./usr/share/")
+                        .replace("/run/", "./run/")
+                        .replace("/var/lib/", "./var/lib/"),
+                )
+                .args(["-c", include_str!("../tests/package_notices.sh")])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+    }
+
+    #[test]
+    fn migration_preserves_unit_state_and_resumes_after_failure() {
+        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        for (scenario, active, enabled) in [
+            ("upgrade", "0", "0"),
+            ("upgrade", "1", "0"),
+            ("upgrade", "0", "1"),
+            ("upgrade", "1", "1"),
+            ("polkit-only", "0", "0"),
+            ("switch-only", "1", "1"),
+            ("conflict", "0", "0"),
+            ("fail-table", "1", "1"),
+            ("fail-rename", "1", "1"),
+            ("fail-stop", "1", "1"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let old_helper = root.path().join("usr/lib/kvn-tui/killswitch-helper.sh");
+            std::fs::create_dir_all(old_helper.parent().unwrap()).unwrap();
+            std::fs::write(old_helper, "legacy").unwrap();
+            let isolate = |script: &str| {
+                script
+                    .replace("$EUID", "0")
+                    .replace("EUID", "0")
+                    .replace("-o root -g root", "")
+                    .replace("/run/", "./run/")
+                    .replace("/etc/", "./etc/")
+                    .replace("/var/lib/", "./var/lib/")
+                    .replace("/usr/lib/", "./usr/lib/")
+            };
+            let output = ProcessCommand::new("bash")
+                .current_dir(root.path())
+                .env("scenario", scenario)
+                .env("active", active)
+                .env("enabled", enabled)
+                .env(
+                    "migration",
+                    isolate(include_str!("../contrib/migrate-integrations.sh")),
+                )
+                .env(
+                    "setup_polkit",
+                    isolate(include_str!("../contrib/setup-polkit.sh")),
+                )
+                .env(
+                    "setup_switch",
+                    isolate(include_str!("../contrib/setup-killswitch.sh")),
+                )
+                .env("rule", crate::integration_files::POLKIT_RULE)
+                .env("helper", crate::integration_files::KILLSWITCH_HELPER)
+                .env("ruleset", crate::integration_files::KILLSWITCH_RULESET)
+                .env("unit_file", crate::integration_files::KILLSWITCH_UNIT)
+                .env(
+                    "sudoers",
+                    crate::integration_files::killswitch_sudoers(root.path()),
+                )
+                .args(["-c", include_str!("../tests/integration_migration.sh")])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{scenario} {active} {enabled}: {output:?}"
+            );
+            if scenario != "polkit-only" {
+                assert!(!crate::integration_files::killswitch_outdated(root.path()));
+            }
+            if scenario != "switch-only" {
+                assert!(!crate::integration_files::polkit_rule_outdated(root.path()));
+            }
+            assert_eq!(
+                crate::integration_files::pending_migration(root.path(), true, true, false),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn cleanup_scripts_account_for_legacy_shared_groups() {
         let polkit = include_str!("../contrib/clean-polkit.sh");
-        assert!(polkit.contains("/etc/sudoers.d/kvn-tui-killswitch"));
+        assert!(polkit.contains("/etc/sudoers.d/kvn-killswitch"));
         assert!(polkit.contains("groupdel \"$GROUP_NAME\""));
 
         let killswitch = include_str!("../contrib/clean-killswitch.sh");
-        assert!(killswitch.contains("/etc/polkit-1/rules.d/49-kvn-tui.rules"));
+        assert!(killswitch.contains("/etc/polkit-1/rules.d/49-kvn-sbx.rules"));
         assert!(killswitch.contains("groupdel \"$GROUP_NAME\""));
     }
 

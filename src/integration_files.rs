@@ -3,15 +3,21 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const KILLSWITCH_HELPER: &str = include_str!("../contrib/killswitch-helper.sh");
 pub(crate) const KILLSWITCH_RULESET: &str = include_str!("../contrib/killswitch.nft");
-pub(crate) const KILLSWITCH_UNIT: &str = include_str!("../contrib/kvn-tui-killswitch.service");
-pub(crate) const KILLSWITCH_SUDOERS: &str = include_str!("../contrib/kvn-tui-killswitch.sudoers");
-pub(crate) const POLKIT_RULE: &str = include_str!("../contrib/49-kvn-tui.rules");
+pub(crate) const KILLSWITCH_UNIT: &str = include_str!("../contrib/kvn-killswitch.service");
+const KILLSWITCH_SUDOERS: &str = include_str!("../contrib/kvn-killswitch.sudoers");
+const COMPAT_SUDOERS: &str = concat!(
+    include_str!("../contrib/kvn-killswitch.sudoers"),
+    include_str!("../contrib/kvn-killswitch-compat.sudoers"),
+);
+pub(crate) const POLKIT_RULE: &str = include_str!("../contrib/49-kvn-sbx.rules");
 
-pub(crate) const KILLSWITCH_HELPER_PATH: &str = "/usr/lib/kvn-tui/killswitch-helper.sh";
-const KILLSWITCH_RULESET_PATH: &str = "/etc/kvn-tui/killswitch.nft";
-const KILLSWITCH_UNIT_PATH: &str = "/etc/systemd/system/kvn-tui-killswitch.service";
-const KILLSWITCH_SUDOERS_PATH: &str = "/etc/sudoers.d/kvn-tui-killswitch";
-const POLKIT_RULE_PATH: &str = "/etc/polkit-1/rules.d/49-kvn-tui.rules";
+pub(crate) const KILLSWITCH_HELPER_PATH: &str = "/usr/lib/kvn/killswitch-helper.sh";
+const KILLSWITCH_RULESET_PATH: &str = "/etc/kvn/killswitch.nft";
+const KILLSWITCH_UNIT_PATH: &str = "/etc/systemd/system/kvn-killswitch.service";
+const KILLSWITCH_SUDOERS_PATH: &str = "/etc/sudoers.d/kvn-killswitch";
+const LEGACY_POLKIT_RULE_PATH: &str = "/etc/polkit-1/rules.d/49-kvn-tui.rules";
+const LEGACY_HELPER_PATH: &str = "/usr/lib/kvn-tui/killswitch-helper.sh";
+const POLKIT_RULE_PATH: &str = "/etc/polkit-1/rules.d/49-kvn-sbx.rules";
 const KILLSWITCH_SUDOERS_STAMP_PATH: &str = "/var/lib/kvn/integrations/killswitch-sudoers.sha256";
 const POLKIT_STAMP_PATH: &str = "/var/lib/kvn/integrations/polkit.sha256";
 
@@ -24,6 +30,17 @@ pub(crate) enum StampState {
 
 pub(crate) fn under_root(root: &Path, path: &str) -> PathBuf {
     root.join(path.trim_start_matches('/'))
+}
+
+pub(crate) fn killswitch_sudoers(root: &Path) -> &'static str {
+    if under_root(root, LEGACY_HELPER_PATH)
+        .symlink_metadata()
+        .is_ok()
+    {
+        COMPAT_SUDOERS
+    } else {
+        KILLSWITCH_SUDOERS
+    }
 }
 
 pub(crate) fn outdated_killswitch_files(root: &Path) -> Vec<&'static str> {
@@ -39,7 +56,7 @@ pub(crate) fn outdated_killswitch_files(root: &Path) -> Vec<&'static str> {
             KILLSWITCH_RULESET,
         ),
         (
-            "kvn-tui-killswitch.service",
+            "kvn-killswitch.service",
             KILLSWITCH_UNIT_PATH,
             KILLSWITCH_UNIT,
         ),
@@ -49,35 +66,88 @@ pub(crate) fn outdated_killswitch_files(root: &Path) -> Vec<&'static str> {
         .filter(|(_, path, expected)| !installed_matches(&under_root(root, path), expected))
         .map(|(name, _, _)| name)
         .collect();
-    if stamp_state(root, KILLSWITCH_SUDOERS_STAMP_PATH, KILLSWITCH_SUDOERS) != StampState::Current {
+    if stamp_state(
+        root,
+        KILLSWITCH_SUDOERS_STAMP_PATH,
+        killswitch_sudoers(root),
+    ) != StampState::Current
+    {
         outdated.push("sudoers rule");
+    }
+    if legacy_killswitch_installed(root) {
+        outdated.push("legacy kill switch files");
     }
     outdated
 }
 
 pub(crate) fn polkit_rule_state(root: &Path) -> StampState {
+    if legacy_polkit_installed(root) {
+        return StampState::Outdated;
+    }
     stamp_state(root, POLKIT_STAMP_PATH, POLKIT_RULE)
 }
 
-const KILLSWITCH_FILES: [(&str, &str); 4] = [
-    (KILLSWITCH_HELPER_PATH, KILLSWITCH_HELPER),
-    (KILLSWITCH_RULESET_PATH, KILLSWITCH_RULESET),
-    (KILLSWITCH_UNIT_PATH, KILLSWITCH_UNIT),
-    (KILLSWITCH_SUDOERS_PATH, KILLSWITCH_SUDOERS),
-];
+fn killswitch_files(root: &Path) -> [(&'static str, &'static str); 4] {
+    [
+        (KILLSWITCH_HELPER_PATH, KILLSWITCH_HELPER),
+        (KILLSWITCH_RULESET_PATH, KILLSWITCH_RULESET),
+        (KILLSWITCH_UNIT_PATH, KILLSWITCH_UNIT),
+        (KILLSWITCH_SUDOERS_PATH, killswitch_sudoers(root)),
+    ]
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Migration {
+    pub polkit: bool,
+    pub killswitch: bool,
+}
+
+pub(crate) fn pending_migration(
+    root: &Path,
+    polkit: bool,
+    killswitch: bool,
+    setup: bool,
+) -> Option<Migration> {
+    let migration = Migration {
+        polkit: legacy_polkit_installed(root) && !polkit_rule_grants_legacy_group(root),
+        killswitch: legacy_killswitch_installed(root),
+    };
+    ((migration.polkit && (polkit || setup)) || (migration.killswitch && (killswitch || setup)))
+        .then_some(migration)
+}
+
+pub(crate) fn legacy_killswitch_installed(root: &Path) -> bool {
+    let helper = under_root(root, LEGACY_HELPER_PATH);
+    (helper.symlink_metadata().is_ok()
+        && helper.read_link().as_deref().ok() != Some(Path::new("../kvn/killswitch-helper.sh")))
+        || [
+            "/etc/kvn-tui/killswitch.nft",
+            "/etc/systemd/system/kvn-tui-killswitch.service",
+            "/etc/sudoers.d/kvn-tui-killswitch",
+        ]
+        .iter()
+        .any(|path| under_root(root, path).exists())
+}
+
+fn legacy_polkit_installed(root: &Path) -> bool {
+    under_root(root, LEGACY_POLKIT_RULE_PATH).exists()
+}
 
 pub(crate) fn killswitch_installed(root: &Path) -> bool {
-    KILLSWITCH_FILES
+    killswitch_files(root)
         .iter()
         .any(|(path, _)| under_root(root, path).exists())
 }
 
 pub(crate) fn killswitch_outdated(root: &Path) -> bool {
-    KILLSWITCH_FILES
+    killswitch_files(root)
         .iter()
         .any(|(path, expected)| !installed_matches(&under_root(root, path), expected))
-        || stamp_state(root, KILLSWITCH_SUDOERS_STAMP_PATH, KILLSWITCH_SUDOERS)
-            != StampState::Current
+        || stamp_state(
+            root,
+            KILLSWITCH_SUDOERS_STAMP_PATH,
+            killswitch_sudoers(root),
+        ) != StampState::Current
 }
 
 pub(crate) fn polkit_rule_installed(root: &Path) -> bool {
@@ -85,8 +155,12 @@ pub(crate) fn polkit_rule_installed(root: &Path) -> bool {
 }
 
 pub(crate) fn polkit_rule_grants_legacy_group(root: &Path) -> bool {
-    fs::read_to_string(under_root(root, POLKIT_RULE_PATH))
-        .is_ok_and(|rule| rule.contains("subject.isInGroup(\"network\")"))
+    [LEGACY_POLKIT_RULE_PATH, POLKIT_RULE_PATH]
+        .iter()
+        .any(|path| {
+            fs::read_to_string(under_root(root, path))
+                .is_ok_and(|rule| rule.contains("subject.isInGroup(\"network\")"))
+        })
 }
 
 pub(crate) fn polkit_rule_outdated(root: &Path) -> bool {
@@ -175,22 +249,18 @@ mod tests {
         install_current(root.path());
         fs::write(
             under_root(root.path(), KILLSWITCH_RULESET_PATH),
-            "table inet kvn_tui_killswitch {}\n",
+            "table inet kvn_killswitch {}\n",
         )
         .unwrap();
         fs::write(
             under_root(root.path(), KILLSWITCH_SUDOERS_STAMP_PATH),
-            sha256_hex(b"%network ALL=(root) NOPASSWD: /usr/lib/kvn-tui/killswitch-helper.sh\n"),
+            sha256_hex(b"%network ALL=(root) NOPASSWD: /usr/lib/kvn/killswitch-helper.sh\n"),
         )
         .unwrap();
         fs::remove_file(under_root(root.path(), KILLSWITCH_UNIT_PATH)).unwrap();
         assert_eq!(
             outdated_killswitch_files(root.path()),
-            [
-                "killswitch.nft",
-                "kvn-tui-killswitch.service",
-                "sudoers rule"
-            ]
+            ["killswitch.nft", "kvn-killswitch.service", "sudoers rule"]
         );
     }
 
@@ -212,8 +282,12 @@ mod tests {
     }
 
     #[test]
-    fn payloads_grant_only_the_dedicated_group() {
-        assert!(KILLSWITCH_SUDOERS.contains("%kvn-tui ALL=(root) NOPASSWD:"));
+    fn payloads_grant_only_their_own_group() {
+        for rules in [KILLSWITCH_SUDOERS, COMPAT_SUDOERS] {
+            assert!(rules.contains("%kvn-killswitch ALL=(root) NOPASSWD:"));
+            assert!(!rules.contains("%kvn-sbx"));
+        }
+        assert!(!POLKIT_RULE.contains("kvn-killswitch"));
         assert!(!KILLSWITCH_SUDOERS.contains("%network"));
         for action in [
             "org.freedesktop.resolve1.set-dns-servers",
@@ -225,7 +299,7 @@ mod tests {
         ] {
             assert!(POLKIT_RULE.contains(action));
         }
-        assert!(POLKIT_RULE.contains("subject.isInGroup(\"kvn-tui\")"));
+        assert!(POLKIT_RULE.contains("subject.isInGroup(\"kvn-sbx\")"));
         assert!(!POLKIT_RULE.contains("org.freedesktop.NetworkManager"));
         assert!(!POLKIT_RULE.contains("subject.isInGroup(\"network\")"));
     }
@@ -235,6 +309,58 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         assert!(!killswitch_installed(root.path()));
         assert!(!polkit_rule_installed(root.path()));
+    }
+
+    #[test]
+    fn migration_coordinates_only_installed_integrations_sharing_the_group() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let rule = under_root(root, LEGACY_POLKIT_RULE_PATH);
+        fs::create_dir_all(rule.parent().unwrap()).unwrap();
+        fs::write(&rule, "old rule").unwrap();
+        assert_eq!(pending_migration(root, false, true, false), None);
+        assert_eq!(
+            pending_migration(root, true, true, false),
+            Some(Migration {
+                polkit: true,
+                killswitch: false
+            })
+        );
+        let unit = under_root(root, "/etc/systemd/system/kvn-tui-killswitch.service");
+        fs::create_dir_all(unit.parent().unwrap()).unwrap();
+        fs::write(unit, "old unit").unwrap();
+        assert_eq!(
+            pending_migration(root, false, true, false),
+            Some(Migration {
+                polkit: true,
+                killswitch: true
+            })
+        );
+        fs::write(rule, r#"subject.isInGroup("network")"#).unwrap();
+        assert_eq!(
+            pending_migration(root, true, true, false),
+            Some(Migration {
+                polkit: false,
+                killswitch: true
+            })
+        );
+        assert_eq!(pending_migration(root, true, false, false), None);
+        assert!(pending_migration(root, true, false, true).is_some());
+    }
+
+    #[test]
+    fn compatibility_link_alone_does_not_repeat_the_migration() {
+        let root = tempfile::tempdir().unwrap();
+        install_current(root.path());
+        let helper = under_root(root.path(), LEGACY_HELPER_PATH);
+        fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        assert!(!killswitch_sudoers(root.path()).contains(LEGACY_HELPER_PATH));
+        std::os::unix::fs::symlink("../kvn/killswitch-helper.sh", &helper).unwrap();
+        assert!(killswitch_sudoers(root.path()).contains(LEGACY_HELPER_PATH));
+        assert_eq!(pending_migration(root.path(), true, true, false), None);
+        fs::remove_file(&helper).unwrap();
+        fs::write(helper, "old helper").unwrap();
+        assert!(legacy_killswitch_installed(root.path()));
     }
 
     #[test]
@@ -262,7 +388,7 @@ mod tests {
         install_current(root.path());
         fs::write(
             under_root(root.path(), KILLSWITCH_SUDOERS_PATH),
-            "%kvn-tui ALL=(root) NOPASSWD: /usr/lib/kvn-tui/killswitch-helper.sh\n",
+            "changed sudoers rule",
         )
         .unwrap();
         assert!(killswitch_outdated(root.path()));
