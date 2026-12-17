@@ -15,10 +15,11 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                              │ Ctrl+l/→   Focus right pane                     ┃                              │
 │                              │                                                 ┃                              │
 │                              │ Logs                                            ┃                              │
-│                              │ y          Yank selected log(s)                 ┃                              │
+│                              │ Shift+L    Toggle log pane                      ┃                              │
 │                              │ Shift+V    Select multiple logs                 ┃                              │
-│                              │ j/k        Extend selection by one log          ┃                              │
-│                              │ gg/G       Extend selection to first / last     ┃                              │
+│                              │ y          Yank selected log(s)                 ┃                              │
+│                              │ j/k        Extend selection by one log          │                              │
+│                              │ gg/G       Extend selection to first / last     │                              │
 │                              │ Esc        Cancel log selection                 │                              │
 │                              │                                                 │                              │
 │                              │ Profiles                                        │                              │
@@ -30,7 +31,6 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                              │ Alt+j/↓    Move profile or subscription down    │                              │
 │                              │ Alt+k/↑    Move profile or subscription up      │                              │
 │                              │ u/U        Update subscription / geo            │                              │
-│                              │ i/I        Cycle subscription / geo auto-update │                              │
 │                              │                                                 │                              │
 │                              │                    q/󱊷 close                    │                              │
 │                              └─────────────────────────────────────────────────┘                              │

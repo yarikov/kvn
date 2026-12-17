@@ -1,4 +1,5 @@
 mod key;
+mod logs;
 mod mouse;
 mod pointer;
 mod scroll;
@@ -16,10 +17,8 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 
 use crate::app::model::{MainPaneFocus, Model, Overlay};
-use crate::app::msg::{IpcCommand, Msg, StateSnapshot};
+use crate::app::msg::{IpcCommand, LogSessionOffsets, Msg, StateSnapshot};
 use crate::ipc::{DaemonConnectionLost, IpcClient};
-use crate::services::LogTailer;
-use crate::ui::layout::{LogNavigation, LogSelection};
 use crate::ui::styles::Theme;
 
 use super::editor::retry::RetryPrompt;
@@ -27,6 +26,7 @@ use super::{
     TuiExit, apply_snapshot, apply_terminal_colors, check_config, input, snapshot_is_compatible,
 };
 use key::GoFirstSequence;
+use logs::LogPane;
 use pointer::{ClickTracker, PointerShape, update_pointer_shape};
 use toast::{ToastKey, ToastState};
 use wheel::WheelAccelerator;
@@ -45,13 +45,10 @@ pub(super) struct ClientLoop<'a> {
     model: &'a mut Model,
     client: &'a mut IpcClient,
     tx: Sender<Msg>,
-    log_tailer: &'a mut LogTailer,
+    logs: LogPane,
     event_reader_control: Arc<input::EventReaderControl>,
     pane_focus: MainPaneFocus,
     pending_focus: Option<pointer::PendingFocus>,
-    log_navigation: LogNavigation,
-    log_selection: Option<LogSelection>,
-    log_dragging: bool,
     go_first_sequence: GoFirstSequence,
     last_support_link_press: Option<(&'static str, Instant)>,
     toast: ToastState,
@@ -74,27 +71,25 @@ impl<'a> ClientLoop<'a> {
         model: &'a mut Model,
         client: &'a mut IpcClient,
         tx: Sender<Msg>,
-        log_tailer: &'a mut LogTailer,
+        log_session_offsets: Option<LogSessionOffsets>,
         event_reader_control: Arc<input::EventReaderControl>,
-    ) -> Result<Self> {
+    ) -> Self {
         let pane_focus = model.main_pane_focus;
-        let toast = ToastState::new(model.status_revision);
+        let mut toast = ToastState::new(model.status_revision);
+        toast.observe_omakvn(&model.omakvn, Instant::now());
         let config_prompt = model
             .config_issue
             .as_ref()
             .map(RetryPrompt::for_config_issue);
-        let mut state = Self {
+        Self {
             terminal,
             model,
             client,
             tx,
-            log_tailer,
+            logs: LogPane::new(log_session_offsets),
             event_reader_control,
             pane_focus,
             pending_focus: None,
-            log_navigation: LogNavigation::default(),
-            log_selection: None,
-            log_dragging: false,
             go_first_sequence: GoFirstSequence::default(),
             last_support_link_press: None,
             toast,
@@ -109,20 +104,7 @@ impl<'a> ClientLoop<'a> {
             config_prompt,
             config_repair_failure: None,
             exit_on_next_cancel: false,
-        };
-        state
-            .toast
-            .observe_omakvn(&state.model.omakvn, Instant::now());
-        if !crate::ui::layout::logs_visible(state.terminal_area()?)
-            && state.pane_focus == MainPaneFocus::Logs
-        {
-            state.focus_pane(MainPaneFocus::Sources)?;
         }
-        Ok(state)
-    }
-
-    pub(super) fn initial_draw(&mut self) -> Result<()> {
-        self.draw()
     }
 
     pub(super) fn handle(&mut self, msg: Msg) -> Result<Flow> {
@@ -146,7 +128,7 @@ impl<'a> ClientLoop<'a> {
             Msg::StateUpdate { snapshot, .. } => self.apply_state_update(*snapshot)?,
             Msg::IpcReadFailed { message, .. } => anyhow::bail!(message),
             Msg::DaemonDisconnected => self.reconnect()?,
-            Msg::Tick => self.tick()?,
+            Msg::Tick => self.tick(),
             Msg::Resize => self.resize()?,
             Msg::ThemeChanged(theme) if self.model.config.settings.follows_omarchy_theme() => {
                 self.change_theme(theme)
@@ -192,6 +174,7 @@ impl<'a> ClientLoop<'a> {
         }
         let response_to = snapshot.response_to;
         let scroll_result = snapshot.scroll_result;
+        self.logs.session_offsets = snapshot.log_session_offsets;
         apply_snapshot(self.model, snapshot);
         self.toast
             .observe_omakvn(&self.model.omakvn, Instant::now());
@@ -211,10 +194,6 @@ impl<'a> ClientLoop<'a> {
             }
         }
         scroll::send_next(self)?;
-        self.focus_sources_when_logs_hidden()?;
-        if self.model.overlay != Overlay::None {
-            self.clear_log_selection();
-        }
         self.refresh_pointer_shape()?;
         self.needs_redraw = true;
         Ok(Flow::Continue)
@@ -253,7 +232,7 @@ impl<'a> ClientLoop<'a> {
         }
     }
 
-    fn tick(&mut self) -> Result<Flow> {
+    fn tick(&mut self) -> Flow {
         let now = Instant::now();
         if self.scroll_queue.expire(now) {
             self.toast
@@ -261,28 +240,16 @@ impl<'a> ClientLoop<'a> {
         }
         if pointer::expire_pane_focus(&mut self.pending_focus, now) {
             self.pane_focus = self.model.main_pane_focus;
-            self.focus_sources_when_logs_hidden()?;
         }
-        self.log_navigation.expire_if_idle(now);
         self.toast.expire(now);
-        let new_lines = self.log_tailer.tail();
-        if !new_lines.is_empty() && !self.log_dragging {
-            self.log_selection = None;
-        }
-        for line in new_lines {
-            if self.model.logs.len() == crate::app::model::MAX_LOG_LINES {
-                self.log_navigation.oldest_log_evicted();
-            }
-            self.model.push_log(line);
-        }
+        self.logs.poll(self.model, now);
         self.needs_redraw = true;
-        Ok(Flow::Continue)
+        Flow::Continue
     }
 
     fn resize(&mut self) -> Result<Flow> {
         self.scroll_queue.cancel();
-        self.clear_log_selection();
-        self.focus_sources_when_logs_hidden()?;
+        self.logs.selection = None;
         self.refresh_pointer_shape()?;
         self.needs_redraw = true;
         Ok(Flow::Continue)
@@ -305,7 +272,9 @@ impl<'a> ClientLoop<'a> {
         Flow::Continue
     }
 
-    fn draw(&mut self) -> Result<()> {
+    pub(super) fn draw(&mut self) -> Result<()> {
+        let area = self.terminal_area()?;
+        self.sync_log_pane(area)?;
         if let Some(prompt) = &mut self.config_prompt
             && let Some(issue) = &self.model.config_issue
         {
@@ -319,21 +288,19 @@ impl<'a> ClientLoop<'a> {
                 .draw(|frame| prompt.draw(frame, &message, icon_set))?;
             return Ok(());
         }
-        let area = self.terminal_area()?;
         crate::ui::layout::sync_sources_scroll(self.model, area);
         crate::ui::layout::sync_overlay_scroll(self.model, area);
         let model = &*self.model;
         let pane_focus = self.pane_focus;
-        let log_navigation = &self.log_navigation;
-        let log_selection = self.log_selection.as_ref();
+        let logs = &self.logs;
         let toasts = self.toast.statuses();
         self.terminal.draw(|frame| {
             crate::ui::layout::draw_with_toast(
                 frame,
                 model,
                 pane_focus,
-                Some(log_navigation),
-                log_selection,
+                Some(&logs.navigation),
+                logs.selection.as_ref(),
                 &toasts,
             )
         })?;
@@ -361,18 +328,17 @@ impl<'a> ClientLoop<'a> {
         Ok(())
     }
 
-    fn focus_sources_when_logs_hidden(&mut self) -> Result<()> {
-        if crate::ui::layout::logs_visible(self.terminal_area()?)
-            || self.pane_focus != MainPaneFocus::Logs
+    fn sync_log_pane(&mut self, area: Rect) -> Result<()> {
+        if self.config_prompt.is_none()
+            && crate::ui::layout::terminal_size_supported(area)
+            && crate::ui::layout::logs_visible(self.model, area)
         {
-            return Ok(());
+            self.logs.show(self.model);
+        } else {
+            self.logs.hide(self.model);
+            self.focus_pane(MainPaneFocus::Sources)?;
         }
-        self.focus_pane(MainPaneFocus::Sources)
-    }
-
-    fn clear_log_selection(&mut self) {
-        self.log_selection = None;
-        self.log_dragging = false;
+        Ok(())
     }
 
     fn refresh_pointer_shape(&mut self) -> Result<Option<usize>> {

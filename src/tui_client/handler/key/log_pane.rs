@@ -14,7 +14,8 @@ pub(super) fn handle(state: &mut ClientLoop, key: KeyEvent) -> Result<Flow> {
         KeyCode::Char('k') | KeyCode::Up => move_cursor(state, -1)?,
         KeyCode::Char('G') => {
             state
-                .log_navigation
+                .logs
+                .navigation
                 .select_buffer_edge(state.model.logs.len(), false, Instant::now());
             state.needs_redraw = true;
         }
@@ -27,25 +28,27 @@ pub(super) fn handle(state: &mut ClientLoop, key: KeyEvent) -> Result<Flow> {
 
 pub(super) fn select_oldest(state: &mut ClientLoop) {
     state
-        .log_navigation
+        .logs
+        .navigation
         .select_buffer_edge(state.model.logs.len(), true, Instant::now());
 }
 
 fn move_cursor(state: &mut ClientLoop, delta: isize) -> Result<()> {
     let area = state.terminal_area()?;
     let now = Instant::now();
-    if state.log_navigation.cursor().is_none() {
+    if state.logs.navigation.cursor().is_none() {
         if let Some(viewport) = crate::ui::layout::log_viewport_with_navigation(
             state.model,
             area,
-            Some(&state.log_navigation),
+            Some(&state.logs.navigation),
         ) {
-            state.log_navigation.select_edge(&viewport, delta > 0, now);
+            state.logs.navigation.select_edge(&viewport, delta > 0, now);
         }
     } else {
-        crate::ui::layout::sync_log_scroll(state.model, area, &mut state.log_navigation);
+        crate::ui::layout::sync_log_scroll(state.model, area, &mut state.logs.navigation);
         state
-            .log_navigation
+            .logs
+            .navigation
             .move_by(delta, state.model.logs.len(), now);
     }
     state.needs_redraw = true;
@@ -54,26 +57,26 @@ fn move_cursor(state: &mut ClientLoop, delta: isize) -> Result<()> {
 
 fn enter_visual(state: &mut ClientLoop) -> Result<()> {
     let now = Instant::now();
-    if state.log_navigation.cursor().is_none() {
+    if state.logs.navigation.cursor().is_none() {
         let area = state.terminal_area()?;
         if let Some(viewport) = crate::ui::layout::log_viewport_with_navigation(
             state.model,
             area,
-            Some(&state.log_navigation),
+            Some(&state.logs.navigation),
         ) {
-            state.log_navigation.select_edge(&viewport, true, now);
+            state.logs.navigation.select_edge(&viewport, true, now);
         }
     }
-    state.log_navigation.enter_visual(now);
+    state.logs.navigation.enter_visual(now);
     state.needs_redraw = true;
     Ok(())
 }
 
 fn copy_selection(state: &mut ClientLoop) -> Result<()> {
-    if let Some(text) = state.log_navigation.selected_text(state.model) {
+    if let Some(text) = state.logs.navigation.selected_text(state.model) {
         match clipboard::write_clipboard_text(&text) {
             Ok(()) => {
-                state.log_navigation.copied(Instant::now());
+                state.logs.navigation.copied(Instant::now());
                 state.client.send(&IpcCommand::Copied {
                     target: CopiedTarget::Logs,
                 })?;

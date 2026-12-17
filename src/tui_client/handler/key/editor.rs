@@ -43,7 +43,7 @@ impl EditedFile {
 }
 
 pub(super) fn open(state: &mut ClientLoop, file: EditedFile) -> Result<bool> {
-    state.clear_log_selection();
+    state.logs.selection = None;
     if !state.event_reader_control.pause() {
         state.event_reader_control.resume();
         anyhow::bail!("Timed out while pausing terminal input for external editor");

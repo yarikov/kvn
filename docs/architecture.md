@@ -251,9 +251,10 @@ Logs do not go through IPC, and `StateSnapshot` carries no log lines. sing-box
 writes its log file, and the daemon (and, for editor results, the TUI) appends
 `[app]` messages to the app log. The daemon trims both files to the configured
 line limits when it starts, and the sing-box log also at most once every 24
-hours when connecting. The TUI
-reads the two files itself: on its own 250 ms tick, its `LogTailer` reads the
-new lines and shows them in the log pane.
+hours when connecting. When the log pane opens, the TUI loads up to 1,000
+recent lines from the current daemon session using the file offsets in
+`StateSnapshot`. Its `LogTailer` reads new lines every 250 ms while the pane
+is visible. Hiding the pane releases the reader and the in-memory log buffer.
 
 ```mermaid
 flowchart LR

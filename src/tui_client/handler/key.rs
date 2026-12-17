@@ -8,9 +8,11 @@ mod support;
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::Rect;
 
 use crate::app::model::{MainPaneFocus, Overlay, SettingsMenuPage};
 use crate::app::msg::IpcCommand;
+use crate::app::update::TOGGLE_LOG_PANE;
 use crate::tui_client::editor::retry::{PromptAction, RetryPrompt};
 
 use super::{ClientLoop, Flow};
@@ -53,19 +55,37 @@ pub(super) fn handle(state: &mut ClientLoop, key: KeyEvent) -> Result<Flow> {
             return Ok(Flow::Continue);
         }
     }
-    if !crate::ui::layout::terminal_size_supported(state.terminal_area()?) {
+    let area = state.terminal_area()?;
+    if !crate::ui::layout::terminal_size_supported(area) {
         return quit::handle_unsupported_size(state, key);
     }
     let completes_go_first = state.go_first_sequence.feed(&key.code);
     match state.model.overlay {
         Overlay::Onboarding(step) => onboarding::handle(state, step, key, completes_go_first),
         Overlay::Support => support::handle(state, key, completes_go_first),
-        Overlay::None => main_screen(state, key, completes_go_first),
+        Overlay::None => main_screen(state, key, completes_go_first, area),
         _ => overlay(state, key, completes_go_first),
     }
 }
 
-fn main_screen(state: &mut ClientLoop, key: KeyEvent, completes_go_first: bool) -> Result<Flow> {
+fn main_screen(
+    state: &mut ClientLoop,
+    key: KeyEvent,
+    completes_go_first: bool,
+    area: Rect,
+) -> Result<Flow> {
+    if is_log_toggle(&key) {
+        if crate::ui::layout::log_pane_fits(area) {
+            state.forward_key(TOGGLE_LOG_PANE)?;
+        }
+        return Ok(Flow::Continue);
+    }
+    if let Some(focus) = pane_focus_shortcut(&key) {
+        if focus == MainPaneFocus::Sources || crate::ui::layout::logs_visible(state.model, area) {
+            state.focus_pane(focus)?;
+        }
+        return Ok(Flow::Continue);
+    }
     match key.code {
         KeyCode::Char('g') => {
             if completes_go_first {
@@ -79,19 +99,16 @@ fn main_screen(state: &mut ClientLoop, key: KeyEvent, completes_go_first: bool) 
             Ok(Flow::Continue)
         }
         KeyCode::Esc
-            if state.pane_focus == MainPaneFocus::Logs && state.log_navigation.is_visual() =>
+            if state.pane_focus == MainPaneFocus::Logs && state.logs.navigation.is_visual() =>
         {
-            state.log_navigation.cancel_visual();
+            state.logs.navigation.cancel_visual();
             state.needs_redraw = true;
             Ok(Flow::Continue)
         }
         KeyCode::Char('q') | KeyCode::Esc => quit::detach(state),
-        _ => match pane_focus_shortcut(&key) {
-            Some(focus) => focus_shortcut(state, focus),
-            None => match state.pane_focus {
-                MainPaneFocus::Logs => log_pane::handle(state, key),
-                MainPaneFocus::Sources => sources(state, key),
-            },
+        _ => match state.pane_focus {
+            MainPaneFocus::Logs => log_pane::handle(state, key),
+            MainPaneFocus::Sources => sources(state, key),
         },
     }
 }
@@ -154,27 +171,14 @@ fn sources(state: &mut ClientLoop, key: KeyEvent) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
-fn focus_shortcut(state: &mut ClientLoop, focus: MainPaneFocus) -> Result<Flow> {
-    match focus {
-        MainPaneFocus::Sources => state.focus_pane(MainPaneFocus::Sources)?,
-        MainPaneFocus::Logs => {
-            if crate::ui::layout::logs_visible(state.terminal_area()?) {
-                state.focus_pane(MainPaneFocus::Logs)?;
-            }
-        }
-    }
-    state.needs_redraw = true;
-    Ok(Flow::Continue)
-}
-
 #[derive(Debug, Default)]
 pub(super) struct GoFirstSequence {
     pending: bool,
 }
 
 impl GoFirstSequence {
-    fn feed(&mut self, code: &crossterm::event::KeyCode) -> bool {
-        if *code != crossterm::event::KeyCode::Char('g') {
+    fn feed(&mut self, code: &KeyCode) -> bool {
+        if *code != KeyCode::Char('g') {
             self.pending = false;
             return false;
         }
@@ -188,12 +192,11 @@ impl GoFirstSequence {
     }
 }
 
-fn pane_focus_shortcut(
-    key: &crossterm::event::KeyEvent,
-) -> Option<crate::app::model::MainPaneFocus> {
-    use crate::app::model::MainPaneFocus;
-    use crossterm::event::{KeyCode, KeyModifiers};
+fn is_log_toggle(key: &KeyEvent) -> bool {
+    KeyEvent::new(key.code, key.modifiers) == TOGGLE_LOG_PANE
+}
 
+fn pane_focus_shortcut(key: &KeyEvent) -> Option<MainPaneFocus> {
     if !key.modifiers.contains(KeyModifiers::CONTROL) {
         return None;
     }
@@ -207,12 +210,26 @@ fn pane_focus_shortcut(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn log_toggle_accepts_shifted_l_without_intercepting_focus() {
+        for (letter, modifiers, toggles) in [
+            ('L', KeyModifiers::NONE, true),
+            ('L', KeyModifiers::SHIFT, true),
+            ('l', KeyModifiers::SHIFT, true),
+            ('l', KeyModifiers::NONE, false),
+            ('l', KeyModifiers::CONTROL, false),
+            ('L', KeyModifiers::ALT | KeyModifiers::SHIFT, false),
+        ] {
+            assert_eq!(
+                is_log_toggle(&KeyEvent::new(KeyCode::Char(letter), modifiers)),
+                toggles
+            );
+        }
+    }
 
     #[test]
     fn pane_focus_shortcuts_require_ctrl() {
-        use crate::app::model::MainPaneFocus;
-
         for (code, focus) in [
             (KeyCode::Char('h'), MainPaneFocus::Sources),
             (KeyCode::Left, MainPaneFocus::Sources),
@@ -232,8 +249,6 @@ mod tests {
 
     #[test]
     fn go_first_sequence_requires_two_consecutive_g_keys() {
-        use crossterm::event::KeyCode;
-
         let mut sequence = GoFirstSequence::default();
         assert!(!sequence.feed(&KeyCode::Char('g')));
         assert!(sequence.feed(&KeyCode::Char('g')));
@@ -242,8 +257,6 @@ mod tests {
 
     #[test]
     fn go_first_sequence_is_cancelled_by_another_key() {
-        use crossterm::event::KeyCode;
-
         let mut sequence = GoFirstSequence::default();
         assert!(!sequence.feed(&KeyCode::Char('g')));
         assert!(!sequence.feed(&KeyCode::Char('j')));

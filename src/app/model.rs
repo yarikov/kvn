@@ -1064,6 +1064,9 @@ impl Model {
         let selected_subscription_id = self.selected_subscription().map(|sub| sub.id);
 
         self.config = config;
+        if !self.config.settings.logs.show_pane {
+            self.main_pane_focus = MainPaneFocus::Sources;
+        }
         self.selected = selected_profile_id
             .and_then(|id| {
                 self.config
@@ -1206,6 +1209,18 @@ impl Model {
 mod tests {
     use super::*;
     use crate::test_helpers::*;
+
+    #[test]
+    fn applying_settings_with_hidden_logs_moves_focus_to_profiles() {
+        let mut model = model_with_profiles(vec![]);
+        model.main_pane_focus = MainPaneFocus::Logs;
+        let mut config = model.config.clone();
+        config.settings.logs.show_pane = false;
+
+        model.replace_config_preserving_selection(config);
+
+        assert_eq!(model.main_pane_focus, MainPaneFocus::Sources);
+    }
 
     #[test]
     fn settings_file_pointer_follows_the_selected_row() {

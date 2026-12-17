@@ -13,12 +13,14 @@ use crate::app::effect::Effect;
 use crate::app::model::{HelpContext, HelpState, MainPaneFocus, Model, Overlay, SettingsMenuPage};
 use confirm_delete::handle_confirm_delete;
 use confirm_disable::handle_confirm_disable;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use dns::handle_dns_settings;
 use onboarding::handle_onboarding;
 use regions::{handle_geo_region, handle_routing_mode};
 use settings_menu::handle_settings_menu;
 use sources::handle_sources;
+
+pub(crate) const TOGGLE_LOG_PANE: KeyEvent = KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT);
 
 pub(in crate::app::update) fn handle_key(model: &mut Model, key: KeyEvent) -> Vec<Effect> {
     if key.code == KeyCode::Char('?') && !matches!(model.overlay, Overlay::Help(_)) {
@@ -31,6 +33,10 @@ pub(in crate::app::update) fn handle_key(model: &mut Model, key: KeyEvent) -> Ve
         return vec![];
     }
     match model.overlay {
+        Overlay::None if key == TOGGLE_LOG_PANE => {
+            model.config.settings.logs.show_pane = !model.config.settings.logs.show_pane;
+            vec![Effect::SaveSettings]
+        }
         Overlay::None if model.main_pane_focus == MainPaneFocus::Sources => {
             handle_sources(model, key)
         }
@@ -118,6 +124,18 @@ mod tests {
         let effects = handle_key(&mut model, key('q'));
         assert_eq!(model.overlay, Overlay::None);
         assert!(effects.is_empty());
+    }
+
+    #[test]
+    fn shift_l_saves_log_pane_visibility_from_either_pane() {
+        let mut model = model_with_profiles(vec![]);
+        model.main_pane_focus = MainPaneFocus::Logs;
+        assert_eq!(handle_key(&mut model, key('L')), vec![Effect::SaveSettings]);
+        assert!(!model.config.settings.logs.show_pane);
+
+        model.main_pane_focus = MainPaneFocus::Sources;
+        assert_eq!(handle_key(&mut model, key('L')), vec![Effect::SaveSettings]);
+        assert!(model.config.settings.logs.show_pane);
     }
 
     #[test]

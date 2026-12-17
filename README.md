@@ -249,8 +249,9 @@ detected problems.
 
 | Key | Action |
 |-----|--------|
-| `y` | Copy the focused log record, or every record in the visual selection |
+| `Shift+L` | Hide or show the log pane and save the choice in `settings.json` (requires at least 90 columns) |
 | `Shift+V` | Start a record-wise visual selection |
+| `y` | Copy the focused log record, or every record in the visual selection |
 | `j` / `k` | Extend the visual selection by one complete log record |
 | `gg` / `G` | Extend the visual selection to the start / end of the complete log buffer |
 | `Esc` | Cancel the visual selection |

@@ -27,19 +27,20 @@ impl Default for LineRetention {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct LogsConfig {
-    #[serde(default = "default_log_level")]
     #[schemars(extend("enum" = LOG_LEVELS))]
     pub level: String,
-    #[serde(default)]
+    /// Show the log pane when the terminal is at least 90 columns wide. Toggle with Shift+L.
+    pub show_pane: bool,
     pub line_retention: LineRetention,
 }
 
 impl Default for LogsConfig {
     fn default() -> Self {
         Self {
-            level: default_log_level(),
+            level: "info".into(),
+            show_pane: true,
             line_retention: LineRetention::default(),
         }
     }
@@ -191,10 +192,6 @@ pub fn parse_connectivity_probe_url(input: &str) -> anyhow::Result<url::Url> {
         "settings.connectivity_probe.url must not contain a fragment"
     );
     Ok(url)
-}
-
-pub fn default_log_level() -> String {
-    "info".to_string()
 }
 
 pub fn default_app_line_retention() -> u32 {
@@ -376,20 +373,29 @@ mod tests {
                 .mode(&crate::config::routing::RoutingConfig::default()),
             "global"
         );
+        assert!(s.logs.show_pane);
         assert_eq!(s.logs.level, "info");
         assert_eq!(s.logs.line_retention.app, 1_000);
         assert_eq!(s.logs.line_retention.singbox, 100_000);
     }
 
     #[test]
-    fn settings_log_level_round_trips_through_json() {
+    fn existing_log_settings_default_to_showing_the_pane() {
+        let settings: Settings = serde_json::from_str(r#"{"logs":{"level":"debug"}}"#).unwrap();
+        assert!(settings.logs.show_pane);
+    }
+
+    #[test]
+    fn log_settings_round_trip_through_json() {
         let mut s = crate::test_helpers::saved_settings();
         s.logs.level = "debug".to_string();
+        s.logs.show_pane = false;
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"logs\":{\"level\":\"debug\""));
         assert!(!json.contains("\"log_level\""));
         let restored: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.logs.level, "debug");
+        assert!(!restored.logs.show_pane);
         assert_eq!(restored.logs.line_retention.app, 1_000);
         assert_eq!(restored.logs.line_retention.singbox, 100_000);
     }
