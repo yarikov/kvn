@@ -18,16 +18,14 @@ pub(super) fn handle(state: &mut ClientLoop, mouse: MouseEvent) -> Result<Flow> 
         state.terminal_area()?,
         state.pane_focus,
         mouse,
-        state.log_dragging,
+        state.logs.selection.is_some(),
     ) {
         state.focus_pane(focus)?;
     }
     match mouse.kind {
         MouseEventKind::Down(MouseButton::Left) => press(state, mouse, hit)?,
         MouseEventKind::Moved => {
-            if state.log_dragging
-                && let Some(selection) = &mut state.log_selection
-            {
+            if let Some(selection) = &mut state.logs.selection {
                 selection.update(mouse.column, mouse.row);
                 state.needs_redraw = true;
             }
@@ -42,7 +40,7 @@ pub(super) fn handle(state: &mut ClientLoop, mouse: MouseEvent) -> Result<Flow> 
 
 fn scroll(state: &mut ClientLoop, mouse: MouseEvent, direction: WheelDirection) -> Result<Flow> {
     let area = state.terminal_area()?;
-    if state.log_dragging || !crate::ui::layout::terminal_size_supported(area) {
+    if state.logs.selection.is_some() || !crate::ui::layout::terminal_size_supported(area) {
         return Ok(Flow::Continue);
     }
     let now = Instant::now();
@@ -58,19 +56,13 @@ fn scroll(state: &mut ClientLoop, mouse: MouseEvent, direction: WheelDirection) 
     match crate::ui::layout::main_pane_at(state.model, area, mouse.column, mouse.row) {
         Some(MainPaneFocus::Sources) => super::scroll::enqueue(state, delta)?,
         Some(MainPaneFocus::Logs) => {
-            let delta_rows = match direction {
-                WheelDirection::Up => -(step as isize),
-                WheelDirection::Down => step as isize,
-            };
-            if crate::ui::layout::scroll_logs(
+            state.needs_redraw |= crate::ui::layout::scroll_logs(
                 state.model,
                 area,
-                &mut state.log_navigation,
-                delta_rows,
+                &mut state.logs.navigation,
+                delta,
                 now,
-            ) {
-                state.needs_redraw = true;
-            }
+            );
         }
         None => {}
     }
@@ -79,15 +71,15 @@ fn scroll(state: &mut ClientLoop, mouse: MouseEvent, direction: WheelDirection) 
 
 fn press(state: &mut ClientLoop, mouse: MouseEvent, hit: Option<usize>) -> Result<()> {
     state.scroll_queue.cancel();
-    state.clear_log_selection();
+    state.logs.selection = None;
     let area = state.terminal_area()?;
     if let Some(selection) = crate::ui::layout::log_viewport_with_navigation(
         state.model,
         area,
-        Some(&state.log_navigation),
+        Some(&state.logs.navigation),
     )
     .and_then(|viewport| {
-        state.log_navigation.select_at(
+        state.logs.navigation.select_at(
             state.model,
             &viewport,
             mouse.column,
@@ -98,8 +90,7 @@ fn press(state: &mut ClientLoop, mouse: MouseEvent, hit: Option<usize>) -> Resul
     }) {
         state.focus_pane(MainPaneFocus::Logs)?;
         state.click_tracker.reset();
-        state.log_selection = Some(selection);
-        state.log_dragging = true;
+        state.logs.selection = Some(selection);
     } else if let Some(index) = hit {
         state.focus_pane(MainPaneFocus::Sources)?;
         state.client.send(&IpcCommand::SelectSource { index })?;
@@ -133,19 +124,12 @@ fn press(state: &mut ClientLoop, mouse: MouseEvent, hit: Option<usize>) -> Resul
 }
 
 fn release(state: &mut ClientLoop, mouse: MouseEvent) -> Result<()> {
-    if !state.log_dragging {
-        return Ok(());
-    }
-    let Some(selection) = &mut state.log_selection else {
+    let Some(mut selection) = state.logs.selection.take() else {
         return Ok(());
     };
-    state.log_dragging = false;
     selection.update(mouse.column, mouse.row);
-    let copy_result = (!selection.is_empty())
-        .then(|| crate::tui_client::clipboard::write_clipboard_text(&selection.text()));
-    state.log_selection = None;
-    if let Some(result) = copy_result {
-        match result {
+    if !selection.is_empty() {
+        match crate::tui_client::clipboard::write_clipboard_text(&selection.text()) {
             Ok(()) => state.client.send(&IpcCommand::Copied {
                 target: CopiedTarget::Logs,
             })?,

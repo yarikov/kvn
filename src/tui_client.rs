@@ -303,8 +303,8 @@ fn run_loop(
         tx,
         log_session_offsets,
         event_reader_control,
-    )?;
-    state.initial_draw()?;
+    );
+    state.draw()?;
     loop {
         match state.handle(rx.recv()?)? {
             handler::Flow::Continue => {}

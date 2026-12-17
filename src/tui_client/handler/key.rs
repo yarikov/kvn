@@ -99,9 +99,9 @@ fn main_screen(
             Ok(Flow::Continue)
         }
         KeyCode::Esc
-            if state.pane_focus == MainPaneFocus::Logs && state.log_navigation.is_visual() =>
+            if state.pane_focus == MainPaneFocus::Logs && state.logs.navigation.is_visual() =>
         {
-            state.log_navigation.cancel_visual();
+            state.logs.navigation.cancel_visual();
             state.needs_redraw = true;
             Ok(Flow::Continue)
         }
