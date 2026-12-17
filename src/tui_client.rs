@@ -25,9 +25,8 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::app::model::{ConnectionState, Model};
-use crate::app::msg::{IpcCommand, Msg};
+use crate::app::msg::{IpcCommand, LogSessionOffsets, Msg};
 use crate::ipc::IpcClient;
-use crate::services::LogTailer;
 use crate::singbox::process_handle::STOP_GRACE_PERIOD;
 use crate::ui::palette::to_rgb;
 use ratatui::style::Color;
@@ -132,11 +131,8 @@ pub fn run() -> Result<()> {
     client.send(&IpcCommand::CheckOnboarding)?;
     client.send(&IpcCommand::CheckSupportPrompt)?;
 
-    let mut log_tailer = LogTailer::new(vec![
-        (crate::paths::app_log_path(), "[app]"),
-        (crate::paths::singbox_log_path(), "[sb]"),
-    ]);
-    apply_initial_snapshot(&mut model, initial_snapshot, &mut log_tailer);
+    let log_session_offsets = initial_snapshot.log_session_offsets;
+    apply_snapshot(&mut model, initial_snapshot);
 
     let terminal_session = TerminalSession::enter()?;
     apply_terminal_colors(
@@ -154,7 +150,7 @@ pub fn run() -> Result<()> {
         rx,
         &mut client,
         tx,
-        &mut log_tailer,
+        log_session_offsets,
         event_reader_control,
     )?;
     drop(terminal);
@@ -291,29 +287,13 @@ fn check_config(client: &mut IpcClient) -> Result<crate::app::msg::StateSnapshot
     client.read_response(request, handler::IPC_INTERACTION_TIMEOUT)
 }
 
-fn apply_initial_snapshot(
-    model: &mut Model,
-    snapshot: crate::app::msg::StateSnapshot,
-    log_tailer: &mut LogTailer,
-) {
-    if let Some(offsets) = snapshot.log_session_offsets {
-        for line in log_tailer.load_history(
-            &[offsets.app, offsets.singbox],
-            crate::app::model::MAX_LOG_LINES,
-        ) {
-            model.push_log(line);
-        }
-    }
-    apply_snapshot(model, snapshot);
-}
-
 fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     model: &mut Model,
     rx: Receiver<Msg>,
     client: &mut IpcClient,
     tx: Sender<Msg>,
-    log_tailer: &mut LogTailer,
+    log_session_offsets: Option<LogSessionOffsets>,
     event_reader_control: Arc<input::EventReaderControl>,
 ) -> Result<TuiExit> {
     let mut state = handler::ClientLoop::new(
@@ -321,7 +301,7 @@ fn run_loop(
         model,
         client,
         tx,
-        log_tailer,
+        log_session_offsets,
         event_reader_control,
     )?;
     state.initial_draw()?;

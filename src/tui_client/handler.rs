@@ -15,8 +15,8 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 
-use crate::app::model::{MainPaneFocus, Model, Overlay};
-use crate::app::msg::{IpcCommand, Msg, StateSnapshot};
+use crate::app::model::{MAX_LOG_LINES, MainPaneFocus, Model, Overlay};
+use crate::app::msg::{IpcCommand, LogSessionOffsets, Msg, StateSnapshot};
 use crate::ipc::{DaemonConnectionLost, IpcClient};
 use crate::services::LogTailer;
 use crate::ui::layout::{LogNavigation, LogSelection};
@@ -45,7 +45,8 @@ pub(super) struct ClientLoop<'a> {
     model: &'a mut Model,
     client: &'a mut IpcClient,
     tx: Sender<Msg>,
-    log_tailer: &'a mut LogTailer,
+    log_session_offsets: Option<LogSessionOffsets>,
+    log_tailer: Option<LogTailer>,
     event_reader_control: Arc<input::EventReaderControl>,
     pane_focus: MainPaneFocus,
     pending_focus: Option<pointer::PendingFocus>,
@@ -74,7 +75,7 @@ impl<'a> ClientLoop<'a> {
         model: &'a mut Model,
         client: &'a mut IpcClient,
         tx: Sender<Msg>,
-        log_tailer: &'a mut LogTailer,
+        log_session_offsets: Option<LogSessionOffsets>,
         event_reader_control: Arc<input::EventReaderControl>,
     ) -> Result<Self> {
         let pane_focus = model.main_pane_focus;
@@ -88,7 +89,8 @@ impl<'a> ClientLoop<'a> {
             model,
             client,
             tx,
-            log_tailer,
+            log_session_offsets,
+            log_tailer: None,
             event_reader_control,
             pane_focus,
             pending_focus: None,
@@ -137,7 +139,12 @@ impl<'a> ClientLoop<'a> {
             Msg::Paste(text) if self.config_prompt.is_none() => self.paste(text)?,
             Msg::Key(key) => {
                 self.scroll_queue.cancel();
-                key::handle(self, key)?
+                let prompt_open = self.config_prompt.is_some();
+                let flow = key::handle(self, key)?;
+                if prompt_open != self.config_prompt.is_some() {
+                    self.sync_log_pane()?;
+                }
+                flow
             }
             Msg::StateUpdate { snapshot, .. } => self.apply_state_update(*snapshot)?,
             Msg::IpcReadFailed { message, .. } => anyhow::bail!(message),
@@ -188,6 +195,7 @@ impl<'a> ClientLoop<'a> {
         }
         let response_to = snapshot.response_to;
         let scroll_result = snapshot.scroll_result;
+        self.log_session_offsets = snapshot.log_session_offsets;
         apply_snapshot(self.model, snapshot);
         self.toast
             .observe_omakvn(&self.model.omakvn, Instant::now());
@@ -256,20 +264,27 @@ impl<'a> ClientLoop<'a> {
             self.pane_focus = self.model.main_pane_focus;
             self.sync_log_pane()?;
         }
-        self.log_navigation.expire_if_idle(now);
         self.toast.expire(now);
-        let new_lines = self.log_tailer.tail();
+        self.poll_logs(now);
+        self.needs_redraw = true;
+        Ok(Flow::Continue)
+    }
+
+    fn poll_logs(&mut self, now: Instant) {
+        let Some(tailer) = &mut self.log_tailer else {
+            return;
+        };
+        self.log_navigation.expire_if_idle(now);
+        let new_lines = tailer.tail();
         if !new_lines.is_empty() && !self.log_dragging {
             self.log_selection = None;
         }
         for line in new_lines {
-            if self.model.logs.len() == crate::app::model::MAX_LOG_LINES {
+            if self.model.logs.len() == MAX_LOG_LINES {
                 self.log_navigation.oldest_log_evicted();
             }
             self.model.push_log(line);
         }
-        self.needs_redraw = true;
-        Ok(Flow::Continue)
     }
 
     fn resize(&mut self) -> Result<Flow> {
@@ -355,16 +370,21 @@ impl<'a> ClientLoop<'a> {
     }
 
     fn sync_log_pane(&mut self) -> Result<()> {
-        let hidden = !self.model.config.settings.logs.show_pane;
-        if hidden {
-            self.log_navigation.cancel_visual();
-        }
-        if hidden || self.model.overlay != Overlay::None {
+        let area = self.terminal_area()?;
+        let visible = self.config_prompt.is_none()
+            && crate::ui::layout::terminal_size_supported(area)
+            && crate::ui::layout::logs_visible(self.model, area);
+        sync_log_tailer(
+            &mut self.log_tailer,
+            self.model,
+            self.log_session_offsets,
+            visible,
+        );
+        if !visible || self.model.overlay != Overlay::None {
             self.clear_log_selection();
         }
-        if self.pane_focus == MainPaneFocus::Logs
-            && !crate::ui::layout::logs_visible(self.model, self.terminal_area()?)
-        {
+        if !visible {
+            self.log_navigation = LogNavigation::default();
             self.focus_pane(MainPaneFocus::Sources)?;
         }
         Ok(())
@@ -402,6 +422,32 @@ impl<'a> ClientLoop<'a> {
     }
 }
 
+fn sync_log_tailer(
+    tailer: &mut Option<LogTailer>,
+    model: &mut Model,
+    offsets: Option<LogSessionOffsets>,
+    visible: bool,
+) {
+    if visible == tailer.is_some() {
+        return;
+    }
+    if !visible {
+        *tailer = None;
+        model.logs = Default::default();
+        return;
+    }
+    let mut reader = LogTailer::new(vec![
+        (crate::paths::app_log_path(), "[app]"),
+        (crate::paths::singbox_log_path(), "[sb]"),
+    ]);
+    if let Some(offsets) = offsets {
+        model.logs = reader
+            .load_history(&[offsets.app, offsets.singbox], MAX_LOG_LINES)
+            .into();
+    }
+    *tailer = Some(reader);
+}
+
 enum Reattached {
     Attached(IpcClient, Box<StateSnapshot>),
     OtherVersion(std::path::PathBuf),
@@ -421,4 +467,42 @@ fn reattach(tx: Sender<Msg>) -> Result<Reattached> {
     let snapshot = check_config(&mut client)?;
     client.spawn_reader(tx)?;
     Ok(Reattached::Attached(client, Box::new(snapshot)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_helpers::{ENV_LOCK, EnvVarGuard, model_with_profiles};
+    use std::fs;
+
+    #[test]
+    fn log_tailer_only_runs_while_visible_and_reloads_history_on_reopen() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
+        let path = crate::paths::app_log_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "old\nfirst\n").unwrap();
+        let offsets = Some(LogSessionOffsets { app: 4, singbox: 0 });
+        let mut model = model_with_profiles(vec![]);
+        let mut tailer = None;
+
+        sync_log_tailer(&mut tailer, &mut model, offsets, false);
+        assert!(tailer.is_none());
+        assert!(model.logs.is_empty());
+
+        sync_log_tailer(&mut tailer, &mut model, offsets, true);
+        assert_eq!(model.logs, ["[app] first"]);
+        fs::write(&path, "old\nfirst\nsecond\n").unwrap();
+        sync_log_tailer(&mut tailer, &mut model, offsets, true);
+        assert_eq!(tailer.as_mut().unwrap().tail(), ["[app] second"]);
+
+        sync_log_tailer(&mut tailer, &mut model, offsets, false);
+        assert!(tailer.is_none());
+        assert!(model.logs.is_empty());
+        fs::write(&path, "old\nfirst\nsecond\nthird\n").unwrap();
+        sync_log_tailer(&mut tailer, &mut model, offsets, true);
+        assert_eq!(model.logs, ["[app] first", "[app] second", "[app] third"]);
+        assert!(tailer.unwrap().tail().is_empty());
+    }
 }
