@@ -1065,6 +1065,7 @@ name = "kvn"
 version = "0.39.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "base64 0.23.1",
  "clap",
  "crossterm",
@@ -1074,7 +1075,6 @@ dependencies = [
  "libc",
  "notify",
  "ratatui",
- "ring",
  "rustls",
  "schemars",
  "semver",
@@ -1867,7 +1867,6 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
