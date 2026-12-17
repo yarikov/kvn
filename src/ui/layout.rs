@@ -6,25 +6,18 @@ mod sources;
 mod text;
 
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
-pub(crate) fn wheel_window(
-    model: &crate::app::model::Model,
-    area: ratatui::layout::Rect,
-) -> Option<(usize, usize)> {
+pub(crate) fn wheel_window(model: &Model, area: Rect) -> Option<(usize, usize)> {
     use crate::app::model::Overlay;
     if !terminal_size_supported(area) {
         return None;
     }
     let (rows, selected) = crate::app::scroll::list(model)?;
     let visible = match model.overlay {
-        Overlay::None => {
-            let (sources, _) = panes::main_panes(area);
-            let visible = panes::panel_inner(sources).height as usize;
-            return Some((sources::sources_window_start(model, visible), visible));
-        }
+        Overlay::None => return Some(panes::sources_window(model, area)),
         Overlay::Help(state) => {
             let visible = overlay::help::popup_area(area, rows.len())
                 .height
@@ -70,8 +63,8 @@ use panes::{draw_main, draw_status_bar, draw_traffic_panel};
 
 pub(crate) use log::navigation::{LogNavigation, LogSelection};
 pub(crate) use panes::{
-    log_viewport, log_viewport_with_navigation, logs_visible, main_pane_at, scroll_logs,
-    source_hit_test, sync_log_scroll, sync_sources_scroll,
+    log_pane_fits, log_viewport, log_viewport_with_navigation, logs_visible, main_pane_at,
+    scroll_logs, source_hit_test, sync_log_scroll, sync_sources_scroll,
 };
 
 const TRAFFIC_PANEL_HEIGHT: u16 = 3;
@@ -146,16 +139,7 @@ fn draw_impl(
         return;
     }
 
-    let split = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(TRAFFIC_PANEL_HEIGHT),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(area);
-    let (traffic_area, main_area, status_area) = (split[0], split[1], split[2]);
-
+    let [traffic_area, main_area, status_area] = frame_areas(area);
     draw_traffic_panel(frame, model, traffic_area);
     draw_main(
         frame,
@@ -170,6 +154,15 @@ fn draw_impl(
     overlay::draw(frame, model, area);
 
     frame.render_widget(ToastStack::new(toasts, &model.theme), area);
+}
+
+fn frame_areas(area: Rect) -> [Rect; 3] {
+    Layout::vertical([
+        Constraint::Length(TRAFFIC_PANEL_HEIGHT),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area)
 }
 
 pub(crate) fn terminal_size_supported(area: Rect) -> bool {

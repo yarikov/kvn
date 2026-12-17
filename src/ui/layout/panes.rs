@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Padding, Paragraph};
 
@@ -15,38 +15,46 @@ use super::log::navigation::{LogNavigation, LogSelection, LogViewport};
 use super::log::{build_log_viewport, log_display_line, scroll_log_viewport};
 use super::scrollbar::{ScrollWindow, draw_scrollbar, right_border_track};
 use super::sources::{draw_sources, source_visual_rows, sources_window_start};
-use super::{TRAFFIC_PANEL_HEIGHT, terminal_size_supported};
+use super::{frame_areas, terminal_size_supported};
 
-pub(super) const TWO_PANE_MIN_WIDTH: u16 = 90;
-
-pub(super) fn main_panes(terminal_area: Rect) -> (Rect, Rect) {
-    split_main_panes(main_area(terminal_area))
-}
+const TWO_PANE_MIN_WIDTH: u16 = 90;
 
 pub(super) fn main_area(terminal_area: Rect) -> Rect {
-    Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(TRAFFIC_PANEL_HEIGHT),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .split(terminal_area)[1]
+    frame_areas(terminal_area)[1]
 }
 
-pub(super) fn split_main_panes(area: Rect) -> (Rect, Rect) {
-    if !logs_visible(area) {
-        return (area, Rect::new(area.right(), area.y, 0, area.height));
-    }
-    let panes = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-        .split(area);
-    (panes[0], panes[1])
-}
-
-pub(crate) fn logs_visible(area: Rect) -> bool {
+pub(crate) fn log_pane_fits(area: Rect) -> bool {
     area.width >= TWO_PANE_MIN_WIDTH
+}
+
+pub(crate) fn logs_visible(model: &Model, area: Rect) -> bool {
+    model.config.settings.logs.show_pane && log_pane_fits(area)
+}
+
+struct MainPanes {
+    sources: Rect,
+    logs: Option<Rect>,
+}
+
+impl MainPanes {
+    fn new(model: &Model, area: Rect) -> Self {
+        if !logs_visible(model, area) {
+            return Self {
+                sources: area,
+                logs: None,
+            };
+        }
+        let [sources, logs] = Layout::horizontal([Constraint::Percentage(50); 2]).areas(area);
+        Self {
+            sources,
+            logs: Some(logs),
+        }
+    }
+
+    fn for_input(model: &Model, terminal_area: Rect) -> Option<Self> {
+        (model.overlay == Overlay::None && terminal_size_supported(terminal_area))
+            .then(|| Self::new(model, main_area(terminal_area)))
+    }
 }
 
 pub(super) fn panel_inner(area: Rect) -> Rect {
@@ -70,12 +78,9 @@ pub(crate) fn log_viewport_with_navigation(
 }
 
 fn log_content_area(model: &Model, terminal_area: Rect) -> Option<Rect> {
-    if model.overlay != Overlay::None || !terminal_size_supported(terminal_area) {
-        return None;
-    }
-    let (_, logs) = main_panes(terminal_area);
-    let area = panel_inner(logs);
-    (area.width > 0 && area.height > 0).then_some(area)
+    MainPanes::for_input(model, terminal_area)?
+        .logs
+        .map(panel_inner)
 }
 
 pub(crate) fn sync_log_scroll(model: &Model, terminal_area: Rect, navigation: &mut LogNavigation) {
@@ -95,12 +100,15 @@ pub(crate) fn scroll_logs(
         .is_some_and(|area| scroll_log_viewport(model, area, navigation, delta_rows, now))
 }
 
+pub(super) fn sources_window(model: &Model, terminal_area: Rect) -> (usize, usize) {
+    let visible = panel_inner(main_area(terminal_area)).height as usize;
+    (sources_window_start(model, visible), visible)
+}
+
 pub(crate) fn sync_sources_scroll(model: &mut Model, terminal_area: Rect) {
-    if !terminal_size_supported(terminal_area) {
-        return;
+    if terminal_size_supported(terminal_area) {
+        model.sources_scroll = sources_window(model, terminal_area).0;
     }
-    let (sources, _) = main_panes(terminal_area);
-    model.sources_scroll = sources_window_start(model, panel_inner(sources).height as usize);
 }
 
 pub(crate) fn main_pane_at(
@@ -109,14 +117,11 @@ pub(crate) fn main_pane_at(
     column: u16,
     row: u16,
 ) -> Option<MainPaneFocus> {
-    if model.overlay != Overlay::None || !terminal_size_supported(terminal_area) {
-        return None;
-    }
-    let (sources, logs) = main_panes(terminal_area);
+    let panes = MainPanes::for_input(model, terminal_area)?;
     let position = Position::new(column, row);
-    if sources.contains(position) {
+    if panes.sources.contains(position) {
         Some(MainPaneFocus::Sources)
-    } else if logs.contains(position) {
+    } else if panes.logs.is_some_and(|logs| logs.contains(position)) {
         Some(MainPaneFocus::Logs)
     } else {
         None
@@ -129,16 +134,9 @@ pub(crate) fn source_hit_test(
     column: u16,
     row: u16,
 ) -> Option<usize> {
-    if model.overlay != Overlay::None || !terminal_size_supported(terminal_area) {
-        return None;
-    }
-    let (sources, _) = main_panes(terminal_area);
-    let content = panel_inner(sources);
-    let inside = column >= content.x
-        && column < content.x.saturating_add(content.width)
-        && row >= content.y
-        && row < content.y.saturating_add(content.height);
-    if !inside {
+    let panes = MainPanes::for_input(model, terminal_area)?;
+    let content = panel_inner(panes.sources);
+    if !content.contains(Position::new(column, row)) {
         return None;
     }
 
@@ -158,18 +156,18 @@ pub(super) fn draw_main(
 ) {
     let theme = &model.theme;
     let main_focus_active = model.overlay == Overlay::None;
-    let (sources_area, logs_area) = split_main_panes(area);
+    let panes = MainPanes::new(model, area);
 
     draw_sources(
         frame,
         model,
-        sources_area,
-        main_focus_active && (pane_focus == MainPaneFocus::Sources || !logs_visible(area)),
+        panes.sources,
+        main_focus_active && (pane_focus == MainPaneFocus::Sources || panes.logs.is_none()),
     );
 
-    if logs_area.width == 0 {
+    let Some(logs_area) = panes.logs else {
         return;
-    }
+    };
 
     let log_border_style = if main_focus_active && pane_focus == MainPaneFocus::Logs {
         theme.accent()
@@ -353,6 +351,21 @@ mod tests {
     }
 
     #[test]
+    fn hidden_logs_give_profiles_the_whole_pane() {
+        let mut model = model_with_subscription();
+        model.config.settings.logs.show_pane = false;
+        let area = Rect::new(0, 0, APP_WINDOW_COLS, APP_WINDOW_ROWS);
+
+        assert_eq!(
+            main_pane_at(&model, area, 80, 4),
+            Some(MainPaneFocus::Sources)
+        );
+        assert_eq!(source_hit_test(&model, area, 80, 4), Some(0));
+        assert!(log_viewport(&model, area).is_none());
+        insta::assert_snapshot!(snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS));
+    }
+
+    #[test]
     fn main_pane_at_maps_both_panes_and_rejects_overlays() {
         let mut model = model_with_subscription();
         let area = Rect::new(0, 0, 90, 20);
@@ -476,8 +489,8 @@ mod tests {
         let narrow = Rect::new(0, 0, TWO_PANE_MIN_WIDTH - 1, 20);
         let wide = Rect::new(0, 0, TWO_PANE_MIN_WIDTH, 20);
 
-        assert!(!logs_visible(narrow));
-        assert!(logs_visible(wide));
+        assert!(!logs_visible(&model, narrow));
+        assert!(logs_visible(&model, wide));
         assert!(log_viewport(&model, narrow).is_none());
         assert!(log_viewport(&model, wide).is_some());
     }

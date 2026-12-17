@@ -113,11 +113,7 @@ impl<'a> ClientLoop<'a> {
         state
             .toast
             .observe_omakvn(&state.model.omakvn, Instant::now());
-        if !crate::ui::layout::logs_visible(state.terminal_area()?)
-            && state.pane_focus == MainPaneFocus::Logs
-        {
-            state.focus_pane(MainPaneFocus::Sources)?;
-        }
+        state.sync_log_pane()?;
         Ok(state)
     }
 
@@ -211,10 +207,7 @@ impl<'a> ClientLoop<'a> {
             }
         }
         scroll::send_next(self)?;
-        self.focus_sources_when_logs_hidden()?;
-        if self.model.overlay != Overlay::None {
-            self.clear_log_selection();
-        }
+        self.sync_log_pane()?;
         self.refresh_pointer_shape()?;
         self.needs_redraw = true;
         Ok(Flow::Continue)
@@ -261,7 +254,7 @@ impl<'a> ClientLoop<'a> {
         }
         if pointer::expire_pane_focus(&mut self.pending_focus, now) {
             self.pane_focus = self.model.main_pane_focus;
-            self.focus_sources_when_logs_hidden()?;
+            self.sync_log_pane()?;
         }
         self.log_navigation.expire_if_idle(now);
         self.toast.expire(now);
@@ -282,7 +275,7 @@ impl<'a> ClientLoop<'a> {
     fn resize(&mut self) -> Result<Flow> {
         self.scroll_queue.cancel();
         self.clear_log_selection();
-        self.focus_sources_when_logs_hidden()?;
+        self.sync_log_pane()?;
         self.refresh_pointer_shape()?;
         self.needs_redraw = true;
         Ok(Flow::Continue)
@@ -361,13 +354,20 @@ impl<'a> ClientLoop<'a> {
         Ok(())
     }
 
-    fn focus_sources_when_logs_hidden(&mut self) -> Result<()> {
-        if crate::ui::layout::logs_visible(self.terminal_area()?)
-            || self.pane_focus != MainPaneFocus::Logs
-        {
-            return Ok(());
+    fn sync_log_pane(&mut self) -> Result<()> {
+        let hidden = !self.model.config.settings.logs.show_pane;
+        if hidden {
+            self.log_navigation.cancel_visual();
         }
-        self.focus_pane(MainPaneFocus::Sources)
+        if hidden || self.model.overlay != Overlay::None {
+            self.clear_log_selection();
+        }
+        if self.pane_focus == MainPaneFocus::Logs
+            && !crate::ui::layout::logs_visible(self.model, self.terminal_area()?)
+        {
+            self.focus_pane(MainPaneFocus::Sources)?;
+        }
+        Ok(())
     }
 
     fn clear_log_selection(&mut self) {

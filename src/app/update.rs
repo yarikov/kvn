@@ -18,6 +18,7 @@ use connection::{
     on_connect_retrying, on_connected, on_singbox_exited, on_system_resumed,
 };
 use geo::handle_rule_sets_updated;
+pub(crate) use key::TOGGLE_LOG_PANE;
 use key::handle_key;
 use key::ipc::handle_ipc_command;
 use subscription::handle_subscription_result;

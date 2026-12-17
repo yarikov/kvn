@@ -59,8 +59,9 @@ const SOURCES: &[(&str, &str)] = &[
 ];
 
 const LOGS: &[(&str, &str)] = &[
-    ("y", "Yank selected log(s)"),
+    ("Shift+L", "Toggle log pane"),
     ("Shift+V", "Select multiple logs"),
+    ("y", "Yank selected log(s)"),
     ("j/k", "Extend selection by one log"),
     ("gg/G", "Extend selection to first / last"),
     ("Esc", "Cancel log selection"),

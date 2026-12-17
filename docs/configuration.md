@@ -226,6 +226,7 @@ existed, gets one when its settings move to `settings.json`.
 | `connectivity_probe.enabled` | `true` | Enable the HTTP(S) endpoint used only by manual `t` / `T` latency tests |
 | `connectivity_probe.url` | `https://connectivitycheck.gstatic.com/generate_204` | Probe endpoint; required and validated only when the probe is enabled |
 | `logs.level` | `info` | `trace`, `debug`, `info`, `warn`, or `error` |
+| `logs.show_pane` | `true` | Show the log pane in terminals at least 90 columns wide |
 | `logs.line_retention.app` | `1000` | Physical lines retained in `app.log` |
 | `logs.line_retention.singbox` | `100000` | Physical lines retained in `sing-box.log` |
 
@@ -255,6 +256,7 @@ HTTP before any network request is made.
 ```json
 "logs": {
   "level": "info",
+  "show_pane": true,
   "line_retention": {
     "app": 1000,
     "singbox": 100000
@@ -659,6 +661,11 @@ The **Icons** row on the same screen switches between Nerd Font glyphs and
 plain Unicode symbols. A new installation, or a `settings.json` without the
 `icons` field, uses `nerd` on Omarchy, which ships a
 Nerd Font, and `unicode` elsewhere.
+
+Press `Shift+L` on the main screen to toggle the log pane. kvn saves the
+choice in `logs.show_pane` immediately. In terminals narrower than 90 columns,
+kvn hides the pane automatically and leaves the saved choice unchanged.
+Logging continues while the pane is hidden.
 
 `logs.level` controls both application and generated sing-box logging. Accepted
 values are `trace`, `debug`, `info`, `warn`, and `error`. A valid `RUST_LOG`
