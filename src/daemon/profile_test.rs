@@ -157,16 +157,7 @@ fn socks5_connect_latency(addr: &str, probe: &url::Url) -> anyhow::Result<u64> {
     let start = Instant::now();
     let mut buf = [0u8; 16];
     if probe.scheme() == "https" {
-        let roots =
-            rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let config = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        let server_name = rustls::pki_types::ServerName::try_from(host.to_owned())
-            .context("invalid connectivity probe TLS server name")?;
-        let connection = rustls::ClientConnection::new(std::sync::Arc::new(config), server_name)
-            .context("failed to initialize connectivity probe TLS")?;
-        let mut tls = rustls::StreamOwned::new(connection, stream);
+        let mut tls = rustls::StreamOwned::new(probe_tls_connection(host)?, stream);
         tls.write_all(request.as_bytes())?;
         tls.read_exact(&mut buf)?;
     } else {
@@ -176,11 +167,27 @@ fn socks5_connect_latency(addr: &str, probe: &url::Url) -> anyhow::Result<u64> {
     Ok(start.elapsed().as_millis() as u64)
 }
 
+fn probe_tls_connection(host: &str) -> anyhow::Result<rustls::ClientConnection> {
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let server_name = rustls::pki_types::ServerName::try_from(host.to_owned())
+        .context("invalid connectivity probe TLS server name")?;
+    rustls::ClientConnection::new(std::sync::Arc::new(config), server_name)
+        .context("failed to initialize connectivity probe TLS")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::write_test_config;
+    use super::{probe_tls_connection, write_test_config};
     use crate::config::profile::Profile;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn https_probe_initializes_with_default_crypto_provider() {
+        probe_tls_connection("example.com").unwrap();
+    }
 
     #[test]
     fn latency_test_config_is_private() {
