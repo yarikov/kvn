@@ -1,54 +1,28 @@
 name: AUR Deploy
 
 on:
-  workflow_run:
-    workflows: ["Release"]
-    types:
-      - completed
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: true
 
 jobs:
-  release-version:
-    if: github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - name: Get published release version
-        id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_RUN_ID: ${{ github.event.workflow_run.id }}
-          RELEASE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: |
-          RESULT=$(gh run view "$RELEASE_RUN_ID" --attempt "$RELEASE_RUN_ATTEMPT" \
-            --json jobs --jq '.jobs[] | select(.name == "release") | .conclusion')
-          if [[ "$RESULT" == success ]]; then
-            RELEASE_TAG=$(gh release view --json tagName --jq .tagName)
-            echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
-          fi
-
   aur:
-    needs: release-version
-    if: needs.release-version.outputs.version != ''
     runs-on: ubuntu-latest
     env:
-      VERSION: ${{ needs.release-version.outputs.version }}
+      VERSION: ${{ inputs.version }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - package: kvn-bin
-            asset: kvn
-            pkgdesc_suffix: ""
-          - package: kvn-tui-bin
-            asset: kvn-tui
-            pkgdesc_suffix: " (transitional, replaced by kvn-bin)"
+        package: [kvn-bin, kvn-tui-bin]
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ inputs.version }}
 
       - name: Setup SSH
         uses: webfactory/ssh-agent@v0.10.0
@@ -67,17 +41,13 @@ jobs:
       - name: Clone AUR repo
         run: git clone ssh://aur@aur.archlinux.org/${{ matrix.package }}.git /tmp/aur
 
-      - name: Generate PKGBUILD
+      - name: Prepare AUR package
         env:
           PACKAGE: ${{ matrix.package }}
-          ASSET: ${{ matrix.asset }}
-          PKGDESC_SUFFIX: ${{ matrix.pkgdesc_suffix }}
         run: |
           curl -fsSLo "$RUNNER_TEMP/checksums.txt" \
             "https://github.com/yarikov/kvn/releases/download/v${VERSION}/checksums.txt"
-          bash pkg/aur/render-pkgbuild.sh "$PACKAGE" "$ASSET" "$PKGDESC_SUFFIX" \
-            "$VERSION" "$RUNNER_TEMP/checksums.txt" > /tmp/aur/PKGBUILD
-          cp pkg/aur/kvn.install /tmp/aur/kvn.install
+          bash pkg/aur/prepare-package.sh "$PACKAGE" "$VERSION" "$RUNNER_TEMP/checksums.txt" /tmp/aur
 
       - name: Generate .SRCINFO
         run: |

@@ -13,6 +13,32 @@ env:
   INSTA_UPDATE: no
 
 jobs:
+  core-changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Compare the sing-box manifest
+        id: compare
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          base=$BASE_SHA
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            base=$(git describe --tags --first-parent --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
+          fi
+          changed=true
+          if [[ -n $base ]] && git diff --quiet "$base" HEAD -- cores.toml; then
+            changed=false
+          fi
+          echo "cores.toml changed since ${base:-unknown}: $changed"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
   release-notes:
     runs-on: ubuntu-latest
     steps:
@@ -34,7 +60,7 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
         with:
           components: rustfmt
-      - run: cargo fmt --check
+      - run: cargo fmt --all --check
 
   clippy:
     runs-on: ubuntu-latest
@@ -43,10 +69,11 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
         with:
           components: clippy
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo clippy -- -D warnings
 
   test:
+    needs: core-changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -55,7 +82,8 @@ jobs:
         with:
           tool: cargo-insta
       - uses: ./.github/actions/sing-box
-      - run: cargo test --locked
+        if: needs.core-changes.outputs.changed == 'true'
+      - run: cargo test --locked --workspace
       # Re-runs the suite against the warm target dir purely to catch .snap
       # files no test references any more. `cargo insta test` forwards
       # everything after `--` to the test binary, so `--locked` cannot be
@@ -63,6 +91,7 @@ jobs:
       - run: cargo insta test --check --unreferenced=reject
 
   coverage:
+    needs: core-changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -73,12 +102,13 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - uses: ./.github/actions/sing-box
+        if: needs.core-changes.outputs.changed == 'true'
       # cargo-llvm-cov's --fail-under-* flags do not actually enforce the
       # threshold in 0.8.x, so parse the TOTAL line ourselves and gate on it.
       - name: Enforce ≥90% region and line coverage
         run: |
           set -euo pipefail
-          cargo llvm-cov --locked --summary-only | tee /tmp/cov.out
+          cargo llvm-cov --locked --workspace --summary-only | tee /tmp/cov.out
           total=$(grep '^TOTAL' /tmp/cov.out)
           regions=$(echo "$total" | awk '{print $4}' | tr -d '%')
           lines=$(echo "$total" | awk '{print $10}' | tr -d '%')
@@ -90,6 +120,66 @@ jobs:
             }
             printf "PASS: regions=%s%%, lines=%s%%\n", r, l
           }'
+
+  build-package:
+    needs: core-changes
+    if: needs.core-changes.outputs.changed == 'true' || startsWith(github.ref, 'refs/tags/')
+    strategy:
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-toolchain
+      - uses: ./.github/actions/sing-box
+      - name: Test generated configurations on the target architecture
+        if: needs.core-changes.outputs.changed == 'true'
+        run: cargo test --locked singbox::runner::tests::check_config
+      - name: Build the release archive
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          cargo build --release --locked --features bundled-core
+          bash contrib/package-release.sh "$version" "$KVN_CORE_DIR"
+          sha256sum kvn-*-linux.tar.gz > "checksums-$(uname -m).txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-${{ matrix.runner }}
+          path: |
+            kvn-*-linux.tar.gz
+            checksums-*.txt
+          if-no-files-found: error
+          overwrite: true
+
+  arch-package:
+    needs: [core-changes, build-package]
+    if: needs.core-changes.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-assets-ubuntu-*
+          merge-multiple: true
+          path: artifacts
+      - name: Check the installed package, TUN and DNS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends systemd-container
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          cat artifacts/checksums-{x86_64,aarch64}.txt > artifacts/checksums.txt
+          bash tests/release/arch-container.sh "$version" artifacts
 
   deny:
     runs-on: ubuntu-latest

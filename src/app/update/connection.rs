@@ -1,6 +1,6 @@
 use crate::app::effect::Effect;
 use crate::app::model::{AppStatus, ConnectionState, Model, StatusKey, TrafficStats};
-use crate::app::msg::ConnectRetryReason;
+use crate::app::msg::{ConnectRetryReason, IpcError};
 use crate::config::profile::RoutingFallback;
 use uuid::Uuid;
 
@@ -85,7 +85,7 @@ pub(in crate::app::update) fn on_connected(
 pub(in crate::app::update) fn on_connect_failed(
     model: &mut Model,
     attempt_id: u64,
-    error: crate::app::msg::IpcError,
+    error: IpcError,
 ) -> Vec<Effect> {
     if attempt_id != model.connect_attempt_id {
         return vec![];
@@ -196,7 +196,7 @@ fn reset_traffic_state(model: &mut Model) {
 pub(in crate::app::update) fn handle_kill_switch_applied(
     model: &mut Model,
     enabled: bool,
-    error: Option<crate::app::msg::IpcError>,
+    error: Option<IpcError>,
 ) -> Vec<Effect> {
     if model.kill_switch_pending != Some(enabled) {
         return Vec::new();
@@ -233,7 +233,7 @@ pub(in crate::app::update) fn handle_kill_switch_applied(
 
 pub(in crate::app::update) fn handle_auto_connect_polkit_checked(
     model: &mut Model,
-    error: Option<crate::app::msg::IpcError>,
+    error: Option<IpcError>,
 ) -> Vec<Effect> {
     if !model.auto_connect_pending {
         return Vec::new();
@@ -326,6 +326,27 @@ pub(in crate::app::update) fn reconnect_with_new_settings(
     profile_id.is_some_and(|id| queue_connect(model, id, effects))
 }
 
+pub(super) fn on_profile_tested(
+    model: &mut Model,
+    id: Uuid,
+    result: Result<Option<u64>, IpcError>,
+) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    let latency = result.unwrap_or_else(|error| {
+        push_status(
+            &mut effects,
+            model,
+            StatusKey::Config,
+            AppStatus::Error(error.to_string()),
+        );
+        None
+    });
+    model.testing_profiles.remove(&id);
+    model.profile_latencies.insert(id, latency);
+    effects.push(Effect::BroadcastState);
+    effects
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,7 +403,7 @@ mod tests {
             &mut model,
             Msg::ConnectFailed {
                 attempt_id: 7,
-                error: crate::app::msg::IpcError::new("timeout"),
+                error: IpcError::new("timeout"),
             },
         );
         assert_eq!(model.connection, ConnectionState::Idle);
@@ -414,7 +435,7 @@ mod tests {
             &mut model,
             Msg::ConnectFailed {
                 attempt_id: 1,
-                error: crate::app::msg::IpcError::new("old timeout"),
+                error: IpcError::new("old timeout"),
             },
         );
 
@@ -901,9 +922,7 @@ mod tests {
         let effects = update(
             &mut model,
             Msg::AutoConnectPolkitChecked {
-                error: Some(crate::app::msg::IpcError::new(
-                    "reboot to activate the `kvn-sbx` group",
-                )),
+                error: Some(IpcError::new("reboot to activate the `kvn-sbx` group")),
             },
         );
 
@@ -972,7 +991,7 @@ mod tests {
             &mut model,
             Msg::KillSwitchApplied {
                 enabled: true,
-                error: Some(crate::app::msg::IpcError::new("helper missing")),
+                error: Some(IpcError::new("helper missing")),
             },
         );
         assert!(!model.config.settings.kill_switch);
@@ -1044,5 +1063,62 @@ mod tests {
         assert!(model.last_traffic_fetch_at.is_none());
         assert_eq!(model.traffic_request_id, 0);
         assert_eq!(model.last_traffic_response_id, 0);
+    }
+    #[test]
+    fn test_result_ok_stores_latency_and_clears_testing() {
+        let profiles = sample_profiles();
+        let id = profiles[0].id;
+        let mut model = model_with_profiles(profiles);
+        model.testing_profiles.insert(id);
+        let effects = update(
+            &mut model,
+            Msg::TestResult {
+                id,
+                result: Ok(Some(42)),
+            },
+        );
+        assert!(!model.testing_profiles.contains(&id));
+        assert_eq!(model.profile_latencies.get(&id), Some(&Some(42)));
+        assert!(effects.iter().any(|e| matches!(e, Effect::BroadcastState)));
+    }
+
+    #[test]
+    fn test_result_err_stores_none_and_clears_testing() {
+        let profiles = sample_profiles();
+        let id = profiles[0].id;
+        let mut model = model_with_profiles(profiles);
+        model.profile_latencies.insert(id, Some(100));
+        model.testing_profiles.insert(id);
+        let effects = update(
+            &mut model,
+            Msg::TestResult {
+                id,
+                result: Err(IpcError::new("sing-box version mismatch")),
+            },
+        );
+        assert!(!model.testing_profiles.contains(&id));
+        assert_eq!(
+            model.profile_latencies.get(&id),
+            Some(&None),
+            "failure stores None (shown as err in UI)"
+        );
+        assert!(effects.iter().any(|e| matches!(e, Effect::BroadcastState)));
+        assert!(effects.iter().any(|e| matches!(
+            e,
+            Effect::AppendAppLog { message, .. } if message == "sing-box version mismatch"
+        )));
+    }
+
+    #[test]
+    fn unavailable_profile_does_not_report_a_core_error() {
+        let profiles = sample_profiles();
+        let id = profiles[0].id;
+        let mut model = model_with_profiles(profiles);
+        let effects = on_profile_tested(&mut model, id, Ok(None));
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::AppendAppLog { .. }))
+        );
     }
 }

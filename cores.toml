@@ -1,0 +1,10 @@
+[sing-box]
+version = "1.14.10"
+
+[sing-box.x86_64]
+archive = "linux-amd64"
+sha256 = "735c69efe07748af75f29ab5cb6c75b233980cc8591cb8439b037e2d1d1d00ef"
+
+[sing-box.aarch64]
+archive = "linux-arm64"
+sha256 = "93eb704158172adbc85b44670a3dc547db43efd4613a99400e84fdc079de7578"

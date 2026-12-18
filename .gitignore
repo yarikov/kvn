@@ -25,6 +25,7 @@ cache.db
 # Arch package build artifacts
 pkg/arch/pkg/
 pkg/arch/src/
+pkg/arch/sing-box-*-linux-*.tar.gz
 *.pkg.tar.zst
 *.pkg.tar.zst.sig
 *.pkg.tar.xz

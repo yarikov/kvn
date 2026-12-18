@@ -145,7 +145,7 @@ Connecting to a profile, end to end:
    resume use the same path.
 4. The daemon marks the connection as pending, so later ticks do not start
    it again, and runs it in a worker thread (generate config, check, spawn).
-   While a sing-box upgrade leaves the binary busy or without its
+   While a kvn package upgrade leaves the binary busy or without its
    TUN capabilities, the worker sends `Msg::ConnectRetrying` and tries again
    every 5 seconds, for up to 15 seconds or 2 minutes respectively. The
    worker puts the process into the shared process slot (see
@@ -287,9 +287,15 @@ needs the terminal or the desktop:
 
 ## sing-box lifecycle
 
-Connecting (`src/singbox/`):
+Before connecting or testing a profile, `singbox::core` resolves the package
+link to a versioned directory and runs `sing-box version`. The output must
+match the version compiled into kvn from [the manifest](../cores.toml).
+The same resolved path is used throughout the attempt, even if a package
+upgrade switches the link. A removed executable makes the attempt fail.
 
-1. `singbox::config::generate_config` builds the sing-box 1.14+ JSON from the
+To connect, kvn takes these steps.
+
+1. `singbox::config::generate_config` builds the sing-box JSON from the
    profile and settings. It is pure: whether geo files exist is passed in.
 2. The config is written atomically with mode `0600` to
    `$XDG_RUNTIME_DIR/kvn/sing-box.json`.
@@ -374,7 +380,7 @@ is listed in [System integration](system-integration.md).
 | Component | Library / Tool | Purpose |
 |-----------|--------------|---------|
 | Terminal UI | [ratatui](https://ratatui.rs/) + [crossterm](https://github.com/crossterm-rs/crossterm) | Rendering, keyboard and mouse input, terminal lifecycle |
-| VPN backend | [sing-box](https://sing-box.sagernet.org/) 1.14+ | TUN, protocols, DNS, and traffic routing |
+| VPN backend | [sing-box](https://sing-box.sagernet.org/) ([pinned](../cores.toml)) | TUN, protocols, DNS, and traffic routing |
 | Data formats | [serde](https://serde.rs/), `serde_json`, `toml` | Configuration, IPC messages, and bundled palettes |
 | Config schema | [schemars](https://graham.cool/schemars/) | JSON Schema for editor completion and validation |
 | Networking | [ureq](https://github.com/algesten/ureq) with rustls | Subscriptions, rule-sets, and Clash API statistics |

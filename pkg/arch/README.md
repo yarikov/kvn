@@ -5,7 +5,9 @@ Linux ARM (`aarch64`).
 
 ## Build & Install
 
-Install `base-devel` before running `makepkg`.
+Install `base-devel` before running `makepkg`. The repository includes the
+[generated archive metadata](../../contrib/sing-box-meta.sh), so `makepkg -si`
+can install the Rust build dependencies itself.
 
 ```bash
 cd pkg/arch
@@ -14,11 +16,13 @@ makepkg -si
 
 ## Dependencies
 
-Building requires Rust 1.98 or newer with Cargo.
+Building requires Rust 1.98 or newer with Cargo. `makepkg` downloads the
+official sing-box archive for the target architecture, checks its SHA-256
+against [the manifest](../../cores.toml) and packages it alongside
+kvn. The system sing-box package is independent.
 
 Runtime:
 
-- `sing-box` 1.14 or newer
 - `dbus` (used by zbus)
 - `gcc-libs`
 - `libcap`

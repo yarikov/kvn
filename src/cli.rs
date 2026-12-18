@@ -1636,26 +1636,19 @@ esac
     #[test]
     fn package_notices_prioritize_reboot_until_the_next_boot() {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        for script in [
-            include_str!("../pkg/arch/kvn.install"),
-            include_str!("../pkg/aur/kvn.install"),
-        ] {
-            let root = tempfile::tempdir().unwrap();
-            let output = ProcessCommand::new("bash")
-                .current_dir(root.path())
-                .env(
-                    "installer",
-                    script
-                        .replace("/usr/bin/kvn refresh", "kvn refresh")
-                        .replace("/usr/share/", "./usr/share/")
-                        .replace("/run/", "./run/")
-                        .replace("/var/lib/", "./var/lib/"),
-                )
-                .args(["-c", include_str!("../tests/package_notices.sh")])
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-        }
+        let root = tempfile::tempdir().unwrap();
+        let installer = include_str!("../pkg/arch/kvn.install")
+            .replace("/usr/bin/kvn refresh", "kvn refresh")
+            .replace("/usr/share/", "./usr/share/")
+            .replace("/run/", "./run/")
+            .replace("/var/lib/", "./var/lib/");
+        let output = ProcessCommand::new("bash")
+            .current_dir(root.path())
+            .env("installer", installer)
+            .args(["-c", include_str!("../tests/package_notices.sh")])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
     }
 
     #[test]

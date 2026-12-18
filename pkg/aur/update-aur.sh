@@ -15,20 +15,14 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 curl -fsSL "https://github.com/yarikov/kvn/releases/download/v${VERSION}/checksums.txt" -o "$TMPDIR/checksums.txt"
 
 update_package() {
-    local package="$1" asset="$2" pkgdesc_suffix="$3"
-
-    # Generate PKGBUILD from template
-    bash "$SCRIPT_DIR/render-pkgbuild.sh" "$package" "$asset" "$pkgdesc_suffix" \
-        "$VERSION" "$TMPDIR/checksums.txt" > "$TMPDIR/PKGBUILD"
+    local package="$1"
 
     # Clone AUR repo
     git clone "ssh://aur@aur.archlinux.org/${package}.git" "$TMPDIR/$package"
     cd "$TMPDIR/$package"
 
-    cp "$TMPDIR/PKGBUILD" PKGBUILD
-
-    # Copy .install file
-    cp "${SCRIPT_DIR}/kvn.install" kvn.install
+    # Generate PKGBUILD from template
+    bash "$SCRIPT_DIR/prepare-package.sh" "$package" "$VERSION" "$TMPDIR/checksums.txt" .
 
     # Generate .SRCINFO
     makepkg --printsrcinfo > .SRCINFO
@@ -44,5 +38,5 @@ update_package() {
     git push origin HEAD:master
 }
 
-update_package kvn-bin kvn ""
-update_package kvn-tui-bin kvn-tui " (transitional, replaced by kvn-bin)"
+update_package kvn-bin
+update_package kvn-tui-bin

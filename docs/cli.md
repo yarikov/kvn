@@ -154,6 +154,10 @@ Runs a read-only check of sing-box, the configuration (`profiles.json`,
 problem. It exits with a non-zero status when a
 required check fails; warnings alone do not change the exit status.
 
+The sing-box check shows the executable path and exact version. A mismatch
+is a required failure and reports both expected and installed versions. The
+capability check runs only after the version matches.
+
 The check reports any remaining `~/.config/kvn-tui/` directory and identifies
 conflicting paths that prevent migration. It shows the reachable socket,
 including `$XDG_RUNTIME_DIR/kvn-tui.sock` for an older daemon.
@@ -360,6 +364,9 @@ background services. It is normally started by `kvn.service`, or on demand
 by `kvn`, `kvn connect`, and `kvn toggle`; run it by hand only in a custom
 service, with `ExecStart` pointing at this command.
 
-The daemon runs `sing-box` from `PATH`, or the binary named by the
-`SING_BOX_PATH` environment variable. Set it in the service environment, for
-example with `systemctl --user edit kvn.service`.
+The package uses `/usr/lib/kvn/cores/sing-box`. An extracted release uses
+`cores/sing-box` beside the kvn executable. Both ignore `SING_BOX_PATH` and
+`PATH` when locating sing-box. A development Cargo build uses the installed
+core by default and accepts an explicit executable path in `SING_BOX_PATH`.
+All builds require the exact [pinned version](../cores.toml) for
+connections and profile tests.

@@ -24,6 +24,14 @@ Until then, `kvn connect`, `kvn toggle` and the other one-shot commands refuse
 to talk to the outdated daemon. Run `kvn doctor` if an upgrade needs
 attention.
 
+## Bundled sing-box
+
+Each kvn release supports one sing-box version. Upgrade or roll back the
+whole package. If the running daemon sees a different version on its next
+connection attempt, restart it as described above. For manual installations,
+replace the whole [release archive](../README.md#release-archive) and reapply
+its capabilities.
+
 ## v0.40.0
 
 After the package update, follow any reboot notice. On its first start the
@@ -71,10 +79,10 @@ already in the state directory. A failed transfer leaves the source in place
 and does not prevent other files from moving. Missing rule-sets are
 downloaded again.
 
-The pacman hook that restores sing-box capabilities is now
-`kvn-sing-box-capabilities.hook`. If you overrode or disabled
-`kvn-tui-sing-box-capabilities.hook` in `/etc/pacman.d/hooks/` or another
-custom hook directory, rename your override to match before upgrading.
+The package now supplies its own sing-box. Pacman removes the old capability
+hook. The upgrade leaves the system copy and any capabilities previously set
+on it alone. After restarting kvn, you can remove the system package if no
+other application needs it. Packaged builds ignore `SING_BOX_PATH`.
 
 The package moves existing members of `kvn-tui` to a separate group for
 each installed integration. Polkit uses `kvn-sbx` for DNS management and the
