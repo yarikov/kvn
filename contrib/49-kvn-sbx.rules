@@ -1,15 +1,20 @@
 // kvn: allow unattended sing-box DNS setup for explicitly enrolled users.
 polkit.addRule(function(action, subject) {
+    if (!subject.isInGroup("kvn-sbx")) {
+        return;
+    }
+    if (action.id == "org.freedesktop.resolve1.flush-caches") {
+        return polkit.Result.YES;
+    }
     if (
         (
             action.id == "org.freedesktop.resolve1.set-dns-servers" ||
             action.id == "org.freedesktop.resolve1.set-domains" ||
             action.id == "org.freedesktop.resolve1.set-default-route" ||
             action.id == "org.freedesktop.resolve1.set-dns-over-tls" ||
-            action.id == "org.freedesktop.resolve1.revert" ||
-            action.id == "org.freedesktop.resolve1.flush-caches"
+            action.id == "org.freedesktop.resolve1.revert"
         ) &&
-        subject.isInGroup("kvn-sbx")
+        /^kvn/.test(action.lookup("interface"))
     ) {
         return polkit.Result.YES;
     }

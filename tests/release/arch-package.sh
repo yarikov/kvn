@@ -26,8 +26,8 @@ diagnose_failure() {
 trap diagnose_failure EXIT
 trap 'printf "Failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
-ip link add uplink type veth peer name peer0
-ip link set peer0 up
+ip link add uplink type veth peer name kvn-probe
+ip link set kvn-probe up
 ip link set uplink up
 ip address add 198.51.100.2/24 dev uplink
 ip route add default via 198.51.100.1
@@ -97,10 +97,29 @@ cmp "${core%/*}/libcronet.so" "${fixture_core[0]%/*}/libcronet.so"
 "${fixture_core[0]}" run -c proxy.json > proxy.log 2>&1 &
 
 uplink=$(ip -j route show default | jq -er '.[0].dev')
-as_user resolvectl dns "$uplink" 192.0.2.254
-as_user resolvectl domain "$uplink" baseline.example
-as_user resolvectl default-route "$uplink" yes
-as_user resolvectl dnsovertls "$uplink" no
+check_dns_scope() {
+    local verb=$1
+    shift
+    as_user resolvectl --no-ask-password "$verb" kvn-probe "$@"
+    if as_user resolvectl --no-ask-password "$verb" "$uplink" "$@"; then
+        echo "Unexpected passwordless access to resolvectl $verb on $uplink" >&2
+        exit 1
+    fi
+}
+check_dns_scope dns 192.0.2.254
+check_dns_scope domain baseline.example
+check_dns_scope default-route yes
+check_dns_scope dnsovertls no
+check_dns_scope revert
+if as_user bash -c 'pkcheck --action-id org.freedesktop.resolve1.set-domains --process $$'; then
+    echo "Unexpected passwordless DNS access without an interface" >&2
+    exit 1
+fi
+
+resolvectl dns "$uplink" 192.0.2.254
+resolvectl domain "$uplink" baseline.example
+resolvectl default-route "$uplink" yes
+resolvectl dnsovertls "$uplink" no
 snapshot_dns() {
     resolvectl dns
     resolvectl domain
@@ -171,7 +190,7 @@ await_tunnel_dns
 [[ $(awk '/^Uid:/ { print $2 }' "/proc/$singbox_pid/status") == "$uid" ]]
 as_user "$core" check -c "$runtime/kvn/sing-box.json"
 as_user env SING_BOX_PATH=/does-not-exist /usr/bin/kvn doctor | tee doctor.log
-grep -F "all required polkit DNS authorizations are active" doctor.log
+grep -F "polkit DNS setup is ready for kvn tunnels" doctor.log
 as_user resolvectl flush-caches
 grep -F "sing-box at $core (version $version)" doctor.log
 ip link show kvn0

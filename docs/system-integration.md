@@ -71,8 +71,10 @@ The command:
   regular users;
 - leaves polkit to reload the changed rule automatically.
 
-The rule allows every member of `kvn-sbx` to perform these actions without an
-authentication prompt:
+The rule grants every member of `kvn-sbx` passwordless access to the following
+actions only on interfaces whose names start with `kvn` (by default `kvn0`).
+If systemd-resolved supplies no interface name, the rule grants no access
+to these actions.
 
 - `org.freedesktop.resolve1.set-dns-servers`
 - `org.freedesktop.resolve1.set-domains`
@@ -81,9 +83,16 @@ authentication prompt:
   off DNS-over-TLS on the tunnel interface during setup
 - `org.freedesktop.resolve1.revert`, which sing-box uses when it stops to
   reset the tunnel interface's DNS settings
-- `org.freedesktop.resolve1.flush-caches`, which lets sing-box clear the
-  system-wide DNS cache after DNS or network changes. The doctor and
-  auto-connect checks verify this permission when polkit lists the action.
+
+The group can also run `org.freedesktop.resolve1.flush-caches` without a
+password. This clears the system-wide DNS cache after DNS or network changes.
+
+Only trusted polkit callers such as systemd-resolved can supply an interface
+name in an authorization check. For the five interface actions, `kvn doctor`
+and auto-connect use the installed rule's SHA-256 stamp and the session's
+active group membership. They check cache flushing directly with `pkcheck`
+when polkit lists the action. For older or unrecorded rules they still
+check each action without an interface name.
 
 No NetworkManager actions are granted. This authorization is group-wide and is
 not restricted to the kvn process. After being added to `kvn-sbx`, reboot

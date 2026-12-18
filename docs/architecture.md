@@ -340,8 +340,9 @@ Neither the daemon nor the TUI runs as root.
 - **DNS**: sing-box sets the tunnel's DNS through systemd-resolved. The
   optional polkit rule (`sudo kvn setup --polkit`) allows members of the
   `kvn-sbx` group to run `set-dns-servers`, `set-domains`,
-  `set-default-route`, `set-dns-over-tls`, `revert` and `flush-caches`
-  without a password.
+  `set-default-route`, `set-dns-over-tls` and `revert` without a password
+  only on interfaces named `kvn*`. The group can also run `flush-caches`
+  system-wide.
 - **Kill switch**: an nftables ruleset loaded by a systemd unit, toggled
   through one helper script that the `kvn-killswitch` group may run with sudo
   (`sudo kvn setup --killswitch`).

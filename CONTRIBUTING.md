@@ -154,22 +154,23 @@ A documentation-only pull request may skip the Rust gates; it always requires:
    in kvn. Package builds enable `--features bundled-core` to ignore
    `SING_BOX_PATH`.
 3. Run the [configuration tests](README.md#build-from-source) and submit a PR.
-   When `cores.toml` changes, CI checks the archive hashes, tests generated
-   configurations and builds kvn on x86_64 and aarch64. On each architecture
-   it installs the AUR package
-   in an isolated Arch system and connects as an unprivileged user. It
-   reinstalls the package while connected, checks the polkit rule refresh,
-   restarts the daemon and verifies TUN, DNS, cache flushing and DNS
-   restoration on disconnect.
+   When `cores.toml` or `contrib/49-kvn-sbx.rules` changes, CI checks the
+   archive hashes, tests generated configurations and builds kvn on x86_64
+   and aarch64. On each architecture it installs the AUR package in an
+   isolated Arch system. It checks that an unprivileged user can change
+   DNS without a password only on `kvn*` interfaces. It connects as that
+   user, reinstalls the package while connected, checks the polkit rule
+   refresh, restarts the daemon and verifies TUN, DNS, cache flushing and
+   DNS restoration on disconnect.
 4. Ship every change of sing-box, including patch updates, in a new kvn
    release. Tag CI always builds both archives, verifies the bundled
    sing-box download and records the archive checksums. The release workflow
    verifies and publishes those archives and passes the version to the AUR job.
 
-CI compares `cores.toml` in the candidate merge against the PR base, on
-pushes to `master` against the previous branch tip, and on release tags
+CI compares the manifest and DNS rule in the candidate merge against the PR
+base, on pushes to `master` against the previous branch tip, and on release tags
 against the previous version tag on the first-parent history. With no
-comparison available, CI runs the full checks. When the file is unchanged,
+comparison available, CI runs the full checks. When both files are unchanged,
 CI skips the sing-box configuration and Arch integration tests. Only release
 tags still build packages in that case. Rust checks run on every CI event.
 
