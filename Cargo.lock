@@ -1102,6 +1102,7 @@ dependencies = [
  "anyhow",
  "semver",
  "serde",
+ "serde_json",
  "toml",
 ]
 
