@@ -10,6 +10,7 @@ use crate::config::json_pointer::JsonIndex;
 use crate::config::profile::{Config, ConfigFile};
 use crate::config::routing::{RoutingConfig, RoutingProblem};
 use crate::config::{ConfigPaths, ConfigSource};
+use crate::integration_files::{StampState, polkit_rule_state};
 use crate::onboarding::{IntegrationSetup, SetupState};
 use crate::services::integration_groups::{GroupStatus, IntegrationGroups};
 use crate::singbox::core::{self, Core};
@@ -611,10 +612,10 @@ enum PolkitStatus {
     GroupPendingActivation,
 }
 
-fn polkit_status(root: &Path) -> PolkitStatus {
+fn polkit_status(rule: StampState) -> PolkitStatus {
     let group = IntegrationGroups::probe().polkit;
-    let status = polkit_status_for(group);
-    if matches!(status, PolkitStatus::Denied { .. }) && polkit_reboot_pending(root, group) {
+    let status = polkit_status_for(group, rule);
+    if matches!(status, PolkitStatus::Denied { .. }) && polkit_reboot_pending(rule, group) {
         return PolkitStatus::GroupPendingActivation;
     }
     status
@@ -633,10 +634,11 @@ fn polkit_action_registered(action: &str) -> Result<bool> {
         .any(|id| id == action))
 }
 
-fn polkit_status_for(group: Option<GroupStatus>) -> PolkitStatus {
+fn polkit_status_for(group: Option<GroupStatus>, rule: StampState) -> PolkitStatus {
     let Some(identity) = polkit_process_identity() else {
         return PolkitStatus::IdentityUnknown;
     };
+    let tunnel_rule_active = rule == StampState::Current && group == Some(GroupStatus::Active);
     for action in POLKIT_DNS_ACTIONS {
         if action == FLUSH_CACHES_ACTION {
             match polkit_action_registered(action) {
@@ -649,6 +651,8 @@ fn polkit_status_for(group: Option<GroupStatus>) -> PolkitStatus {
                     };
                 }
             }
+        } else if tunnel_rule_active {
+            continue;
         }
         let output = Command::new("pkcheck")
             .args(["--action-id", action, "--process", &identity])
@@ -676,10 +680,8 @@ fn polkit_status_for(group: Option<GroupStatus>) -> PolkitStatus {
     PolkitStatus::Ready
 }
 
-fn polkit_reboot_pending(root: &Path, group: Option<GroupStatus>) -> bool {
-    group == Some(GroupStatus::PendingActivation)
-        && crate::integration_files::polkit_rule_state(root)
-            == crate::integration_files::StampState::Current
+fn polkit_reboot_pending(rule: StampState, group: Option<GroupStatus>) -> bool {
+    group == Some(GroupStatus::PendingActivation) && rule == StampState::Current
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -690,10 +692,11 @@ pub(crate) enum AutoConnectBlock {
 
 pub(crate) fn auto_connect_block(root: &Path) -> Option<AutoConnectBlock> {
     let group = IntegrationGroups::probe().polkit;
-    if !matches!(polkit_status_for(group), PolkitStatus::Denied { .. }) {
+    let rule = polkit_rule_state(root);
+    if !matches!(polkit_status_for(group, rule), PolkitStatus::Denied { .. }) {
         return None;
     }
-    Some(if polkit_reboot_pending(root, group) {
+    Some(if polkit_reboot_pending(rule, group) {
         AutoConnectBlock::PendingReboot
     } else {
         AutoConnectBlock::Denied
@@ -701,7 +704,7 @@ pub(crate) fn auto_connect_block(root: &Path) -> Option<AutoConnectBlock> {
 }
 
 pub(crate) fn polkit_readiness() -> Result<()> {
-    polkit_readiness_from(polkit_status(Path::new("/")))
+    polkit_readiness_from(polkit_status(polkit_rule_state(Path::new("/"))))
 }
 
 fn polkit_readiness_from(status: PolkitStatus) -> Result<()> {
@@ -727,10 +730,11 @@ fn polkit_readiness_from(status: PolkitStatus) -> Result<()> {
 
 pub(crate) fn integration_setup(root: &Path) -> IntegrationSetup {
     let groups = IntegrationGroups::probe();
+    let rule = polkit_rule_state(root);
     IntegrationSetup {
         polkit: polkit_setup_state_from(
-            polkit_status_for(groups.polkit),
-            crate::integration_files::polkit_rule_state(root),
+            polkit_status_for(groups.polkit, rule),
+            rule,
             groups.polkit,
         ),
         kill_switch: killswitch_setup_state_from(
@@ -753,11 +757,9 @@ fn killswitch_files_installed(root: &Path) -> bool {
 // claiming the setup is done is not.
 fn polkit_setup_state_from(
     status: PolkitStatus,
-    rule: crate::integration_files::StampState,
+    rule: StampState,
     group: Option<GroupStatus>,
 ) -> SetupState {
-    use crate::integration_files::StampState;
-
     // NOTE: a denial is one reboot away only while the group itself is pending.
     // With the group active the rule is simply not effective, and a user who is
     // not a member needs `setup --polkit` to be added — neither is fixed by
@@ -785,15 +787,11 @@ fn killswitch_setup_state_from(files_installed: bool, group: Option<GroupStatus>
 }
 
 fn check_polkit(root: &Path) -> Check {
-    polkit_check(
-        polkit_status(root),
-        crate::integration_files::polkit_rule_state(root),
-    )
+    let rule = polkit_rule_state(root);
+    polkit_check(polkit_status(rule), rule)
 }
 
-fn polkit_check(status: PolkitStatus, rule: crate::integration_files::StampState) -> Check {
-    use crate::integration_files::StampState;
-
+fn polkit_check(status: PolkitStatus, rule: StampState) -> Check {
     let rule_grants_access = matches!(
         status,
         PolkitStatus::Ready | PolkitStatus::GroupPendingActivation
@@ -804,7 +802,7 @@ fn polkit_check(status: PolkitStatus, rule: crate::integration_files::StampState
         _ => {}
     }
     match status {
-        PolkitStatus::Ready => Check::pass("all required polkit DNS authorizations are active"),
+        PolkitStatus::Ready => Check::pass("polkit DNS setup is ready for kvn tunnels"),
         PolkitStatus::IdentityUnknown => Check::warning(
             "polkit authorization could not be checked",
             "Run `kvn doctor` again or inspect polkit with `sudo kvn setup --polkit`.",
@@ -1520,18 +1518,66 @@ mod tests {
                 "pkcheck",
                 &format!(r#"[ "$2" != "{action}" ] || exit 2"#),
             );
-            assert_eq!(polkit_status_for(None), PolkitStatus::Denied { action });
+            assert_eq!(
+                polkit_status_for(None, StampState::Missing),
+                PolkitStatus::Denied { action }
+            );
         }
         executable(dir.path(), "pkaction", &format!("echo {revert}"));
-        assert_eq!(polkit_status_for(None), PolkitStatus::Ready);
+        assert_eq!(
+            polkit_status_for(None, StampState::Missing),
+            PolkitStatus::Ready
+        );
         executable(dir.path(), "pkaction", "echo unavailable >&2; exit 1");
         assert!(matches!(
-            polkit_status_for(None),
+            polkit_status_for(None, StampState::Missing),
             PolkitStatus::CheckFailed {
                 action: FLUSH_CACHES_ACTION,
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn only_a_current_rule_and_active_group_cover_interface_scoped_actions() {
+        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let _path = EnvGuard::set("PATH", dir.path());
+        let active = Some(GroupStatus::Active);
+        executable(
+            dir.path(),
+            "pkaction",
+            &format!("echo {FLUSH_CACHES_ACTION}"),
+        );
+        executable(
+            dir.path(),
+            "pkcheck",
+            &format!(r#"[ "$2" = "{FLUSH_CACHES_ACTION}" ] || exit 2"#),
+        );
+
+        assert_eq!(
+            polkit_status_for(active, StampState::Current),
+            PolkitStatus::Ready
+        );
+        for (group, rule) in [
+            (active, StampState::Outdated),
+            (active, StampState::Missing),
+            (Some(GroupStatus::NotMember), StampState::Current),
+            (None, StampState::Current),
+        ] {
+            assert!(matches!(
+                polkit_status_for(group, rule),
+                PolkitStatus::Denied { .. }
+            ));
+        }
+
+        executable(dir.path(), "pkcheck", "exit 2");
+        assert_eq!(
+            polkit_status_for(active, StampState::Current),
+            PolkitStatus::Denied {
+                action: FLUSH_CACHES_ACTION
+            }
+        );
     }
 
     #[test]
@@ -1547,8 +1593,6 @@ mod tests {
 
     #[test]
     fn polkit_setup_state_claims_a_pending_reboot_only_for_a_pending_group() {
-        use crate::integration_files::StampState;
-
         let unverifiable = [
             PolkitStatus::IdentityUnknown,
             PolkitStatus::PkcheckUnavailable,
@@ -1674,7 +1718,7 @@ mod tests {
         );
         assert_eq!(block(), Some(AutoConnectBlock::PendingReboot));
         assert_eq!(
-            polkit_status(root.path()),
+            polkit_status(polkit_rule_state(root.path())),
             PolkitStatus::GroupPendingActivation
         );
         assert_eq!(
@@ -1712,8 +1756,6 @@ mod tests {
 
     #[test]
     fn polkit_check_fails_for_outdated_or_unrecorded_rule() {
-        use crate::integration_files::StampState;
-
         for (status, rule) in [
             (PolkitStatus::Ready, StampState::Outdated),
             (PolkitStatus::Denied { action: "a" }, StampState::Outdated),

@@ -158,6 +158,11 @@ The sing-box check shows the executable path and exact version. A mismatch
 is a required failure and reports both expected and installed versions. The
 capability check runs only after the version matches.
 
+For [polkit DNS setup](system-integration.md#polkit-setup), the readiness
+check uses the current rule's stamp and active `kvn-sbx` membership for
+`kvn*` interfaces. It checks system-wide cache flushing separately when
+polkit lists that action.
+
 The check reports any remaining `~/.config/kvn-tui/` directory and identifies
 conflicting paths that prevent migration. It shows the reachable socket,
 including `$XDG_RUNTIME_DIR/kvn-tui.sock` for an older daemon.
@@ -255,7 +260,7 @@ sudo kvn setup --polkit --killswitch
 | Option | Run as | Installs |
 |--------|--------|----------|
 | `--omarchy` | your user, without `sudo` | The Omarchy bar plugin, launcher, and optional keybinding ([details](system-integration.md#omarchy-setup)) |
-| `--polkit` | `sudo` | Passwordless DNS management, needed for auto-connect ([details](system-integration.md#polkit-setup)) |
+| `--polkit` | `sudo` | Passwordless DNS management on `kvn*` interfaces and system-wide DNS cache flushing, needed for auto-connect ([details](system-integration.md#polkit-setup)) |
 | `--killswitch` | `sudo` | The nftables kill switch ([details](system-integration.md#kill-switch-setup)) |
 
 `--omarchy` changes only user files and is rejected under `sudo`, so it cannot
