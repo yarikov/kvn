@@ -1,0 +1,53 @@
+name: Update sing-box
+
+on:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: update-sing-box
+
+jobs:
+  update:
+    if: github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+
+      - name: Check the latest stable sing-box release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/SagerNet/sing-box/releases/latest | cargo xtask update-sing-box >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the sing-box pull request
+        if: steps.release.outputs.latest
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03
+        with:
+          token: ${{ secrets.SING_BOX_UPDATE_TOKEN }}
+          base: develop
+          branch: chore/bump-sing-box
+          add-paths: |
+            cores.toml
+            contrib/sing-box-meta.sh
+          title: &title "chore(deps): bump sing-box version to ${{ steps.release.outputs.latest }}"
+          commit-message: *title
+          body: |
+            ## Summary
+
+            Update the sing-box bundled with kvn from ${{ steps.release.outputs.current }} to ${{ steps.release.outputs.latest }}.
+            Review the [upstream release notes](https://github.com/SagerNet/sing-box/releases/tag/v${{ steps.release.outputs.latest }}) for changes to DNS, permissions, dependencies and configuration.
+
+            ## Changes
+
+            - Pin both Linux archives using their published SHA-256 digests.
+            - Regenerate the packaging metadata for x86_64 and aarch64.

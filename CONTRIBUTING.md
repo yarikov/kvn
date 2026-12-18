@@ -144,6 +144,24 @@ A documentation-only pull request may skip the Rust gates; it always requires:
 
 ## Updating sing-box
 
+Every Monday at 05:00 UTC (08:00 MSK), [Update sing-box](.github/workflows/update-sing-box.yml)
+compares the latest stable SagerNet release with `cores.toml` on `develop`.
+For a newer version it runs `cargo xtask update-sing-box` with the GitHub
+release JSON, checks both archive digests and regenerates the package metadata.
+It opens a PR from `chore/bump-sing-box` to `develop` and updates that PR
+if another release arrives before you merge it. After a merge, the next
+update opens a new PR using the same branch name. Review the upstream changes
+and the CI results before merging. Keep manual fixes on a separate branch
+because the workflow can replace the update branch.
+
+The schedule starts once the workflow reaches `master`. Maintainers can also
+run it from the Actions tab. To let the PR trigger CI automatically, store a
+fine-grained personal access token as the Actions secret `SING_BOX_UPDATE_TOKEN`.
+Limit it to this repository with read and write access to **Contents** and
+**Pull requests**. Replace the secret when the token expires.
+
+To prepare an update manually, follow these steps.
+
 1. Select one stable [SagerNet release](https://github.com/SagerNet/sing-box/releases).
    Update the version and both published archive SHA-256 values in
    [`cores.toml`](cores.toml). Check the upstream changes

@@ -1,16 +1,26 @@
 use anyhow::{Context, Result, ensure};
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+mod update;
+
+pub use update::{Update, update_sing_box};
 
 pub const METADATA_PATH: &str = "contrib/sing-box-meta.sh";
 
-#[derive(Deserialize)]
+fn is_stable(version: &Version) -> bool {
+    version.pre.is_empty() && version.build.is_empty()
+}
+
+#[derive(Deserialize, Serialize)]
 struct Cores {
     #[serde(rename = "sing-box")]
     sing_box: SingBox,
+    #[serde(flatten)]
+    other: toml::Table,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SingBox {
     pub version: Version,
@@ -18,7 +28,7 @@ pub struct SingBox {
     aarch64: Archive,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Archive {
     archive: String,
@@ -26,6 +36,10 @@ struct Archive {
 }
 
 impl Archive {
+    fn filename(&self, version: &Version) -> String {
+        format!("sing-box-{version}-{}.tar.gz", self.archive)
+    }
+
     fn validate(&self, arch: &str) -> Result<()> {
         ensure!(
             self.archive.strip_prefix("linux-").is_some_and(|suffix| {
@@ -48,26 +62,37 @@ impl Archive {
     }
 }
 
+impl Cores {
+    fn parse(manifest: &str) -> Result<Self> {
+        let cores: Self = toml::from_str(manifest).context("parse cores.toml")?;
+        cores.sing_box.validate()?;
+        Ok(cores)
+    }
+}
+
 impl SingBox {
     pub fn parse(manifest: &str) -> Result<Self> {
-        let Cores { sing_box } = toml::from_str(manifest).context("parse cores.toml")?;
-        let version = &sing_box.version;
+        Ok(Cores::parse(manifest)?.sing_box)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let version = &self.version;
         ensure!(
-            version.pre.is_empty() && version.build.is_empty(),
+            is_stable(version),
             "cores.toml requires a stable sing-box version, found {version}"
         );
-        sing_box.x86_64.validate("x86_64")?;
-        sing_box.aarch64.validate("aarch64")?;
-        Ok(sing_box)
+        self.x86_64.validate("x86_64")?;
+        self.aarch64.validate("aarch64")
     }
 
     pub fn shell_metadata(&self) -> String {
         let version = &self.version;
         let mut metadata = format!("_sing_box_version={version}\n");
         for (arch, asset) in [("x86_64", &self.x86_64), ("aarch64", &self.aarch64)] {
-            let Archive { archive, sha256 } = asset;
+            let filename = asset.filename(version);
+            let sha256 = &asset.sha256;
             metadata.push_str(&format!(
-                "_{arch}_archive=sing-box-{version}-{archive}.tar.gz\n_{arch}_sha256={sha256}\n"
+                "_{arch}_archive={filename}\n_{arch}_sha256={sha256}\n"
             ));
         }
         metadata
