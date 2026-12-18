@@ -15,24 +15,24 @@ The Arch package installs:
 | `/usr/lib/systemd/user/kvn.service` | `0644` | Per-user daemon service |
 | `/usr/lib/systemd/user/kvn-tui.service` | symlink | Compatibility alias for `kvn.service` |
 | `/var/lib/kvn/` | `0755` | Created by the install scriptlet; marks an earlier installation and holds the integration stamps |
-| `/usr/share/libalpm/hooks/kvn-sing-box-capabilities.hook` | `0644` | Restores sing-box capabilities after package updates |
+| `/usr/lib/kvn/cores/sing-box` | symlink | Points to `<version>/sing-box` |
+| `/usr/lib/kvn/cores/<version>/sing-box` | `0755` | Verified VPN executable |
+| `/usr/lib/kvn/cores/<version>/libcronet.so` | `0644` | Library shipped with sing-box |
+| `/usr/share/licenses/<package>/sing-box`, `sing-box-source` | `0644` | Upstream license notice and source link |
 | `/usr/share/licenses/kvn/LICENSE` | `0644` | MIT license for the source package |
 | `/usr/share/licenses/kvn-bin/LICENSE` | `0644` | MIT license for the binary package |
 | `/usr/share/licenses/kvn-tui-bin/LICENSE` | `0644` | MIT license for the legacy binary package |
 
-The package post-install hook grants `/usr/bin/sing-box` the
-`cap_net_admin,cap_net_raw+ep` capabilities required for TUN operation. It does
-not enable the daemon service automatically. An ALPM hook restores these
-capabilities whenever pacman installs or upgrades `/usr/bin/sing-box`; manually
-replaced binaries are not covered. That hook runs only at the end of the pacman
-transaction, so while the transaction is still upgrading sing-box, the binary
-is briefly busy while it is written and then not allowed to create the TUN
-interface. kvn then keeps the connection connecting and retries every 5
-seconds, for up to 15 seconds while the binary is busy and up to 2 minutes
-while it may not create the interface. This covers a manual connect, the reconnect
-after resume and the auto-connect at startup alike; disconnecting stops it.
-If sing-box still may not create the interface, the connection fails and
-suggests running `kvn doctor`.
+The install and upgrade scripts grant `cap_net_admin,cap_net_raw+ep` to the
+bundled executable for TUN operation. The service stays disabled on a fresh
+install. During an upgrade, pacman briefly holds the executable open for
+writing, then the script sets its capabilities. If a connection starts during
+this interval, kvn retries every 5 seconds for up to 15 seconds while the
+binary is busy and up to 2 minutes while it lacks TUN permissions. This
+applies to manual connections, reconnects after resume and auto-connect
+at startup. Disconnecting stops the retries. If TUN setup still fails,
+kvn suggests running `kvn doctor`.
+
 Enable the daemon as your regular user:
 
 ```bash
@@ -45,15 +45,10 @@ Before removing the package, stop and disable the service:
 systemctl --user disable --now kvn.service
 ```
 
-Removing the package removes the ALPM hook but does not remove
-capabilities already set on sing-box. If no other software needs them, they can
-be revoked explicitly:
-
-```bash
-sudo setcap -r /usr/bin/sing-box
-```
-
-Do not revoke them while another TUN client relies on the same sing-box binary.
+Removing kvn removes its bundled executable and capabilities. An older
+installation may have granted capabilities to `/usr/bin/sing-box`. If you
+keep that separate package, check whether another client needs them before
+revoking them with `sudo setcap -r /usr/bin/sing-box`.
 
 ## Polkit setup
 

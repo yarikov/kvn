@@ -112,11 +112,12 @@ Total region and line coverage must remain at or above 90%. Before opening a
 pull request, run:
 
 ```bash
-cargo fmt --check \
-  && cargo clippy --all-targets --all-features -- -D warnings \
-  && cargo test --locked \
+cargo fmt --all --check \
+  && cargo clippy --workspace --all-targets --all-features -- -D warnings \
+  && cargo clippy -- -D warnings \
+  && cargo test --locked --workspace \
   && cargo insta test --check --unreferenced=reject \
-  && cargo llvm-cov --locked --summary-only \
+  && cargo llvm-cov --locked --workspace --summary-only \
   && cargo deny check all
 ```
 
@@ -140,6 +141,37 @@ A documentation-only pull request may skip the Rust gates; it always requires:
   (`lychee --offline --include-fragments <files>` when available);
 - every claim it adds or changes about behavior, commands, paths, or
   configuration was checked against the current source.
+
+## Updating sing-box
+
+1. Select one stable [SagerNet release](https://github.com/SagerNet/sing-box/releases).
+   Update the version and both published archive SHA-256 values in
+   [`cores.toml`](cores.toml). Check the upstream changes
+   for new permissions, DNS behavior, library dependencies and config fields.
+2. Run `cargo xtask sync-cores` and commit the generated
+   [archive metadata](contrib/sing-box-meta.sh) along with `cores.toml`.
+   The build script checks that the two files agree and embeds the version
+   in kvn. Package builds enable `--features bundled-core` to ignore
+   `SING_BOX_PATH`.
+3. Run the [configuration tests](README.md#build-from-source) and submit a PR.
+   When `cores.toml` changes, CI checks the archive hashes, tests generated
+   configurations and builds kvn on x86_64 and aarch64. On each architecture
+   it installs the AUR package
+   in an isolated Arch system and connects as an unprivileged user. It
+   reinstalls the package while connected, checks the polkit rule refresh,
+   restarts the daemon and verifies TUN, DNS, cache flushing and DNS
+   restoration on disconnect.
+4. Ship every change of sing-box, including patch updates, in a new kvn
+   release. Tag CI always builds both archives, verifies the bundled
+   sing-box download and records the archive checksums. The release workflow
+   verifies and publishes those archives and passes the version to the AUR job.
+
+CI compares `cores.toml` in the candidate merge against the PR base, on
+pushes to `master` against the previous branch tip, and on release tags
+against the previous version tag on the first-parent history. With no
+comparison available, CI runs the full checks. When the file is unchanged,
+CI skips the sing-box configuration and Arch integration tests. Only release
+tags still build packages in that case. Rust checks run on every CI event.
 
 ## Review Checklist
 

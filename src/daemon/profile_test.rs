@@ -5,93 +5,60 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use tempfile::TempPath;
 use uuid::Uuid;
 
 use crate::app::model::Model;
 use crate::app::msg::Msg;
 use crate::config::profile::Profile;
+use crate::singbox::core::Core;
 
 pub(super) fn start(tx: &Sender<Msg>, model: &Model, id: Uuid) {
     let profile = model.config.profiles.iter().find(|p| p.id == id).cloned();
     let probe = model.config.settings.connectivity_probe.clone();
     let tx = tx.clone();
     thread::spawn(move || {
-        let latency_ms = profile.and_then(|p| {
-            if !probe.enabled {
-                return None;
-            }
-            let probe_url = probe.url.as_deref()?;
-            match run_test(&p, id, probe_url) {
-                Ok(ms) => Some(ms),
-                Err(e) => {
-                    tracing::warn!("profile test failed: {e:#}");
-                    None
-                }
-            }
-        });
-        let _ = tx.send(Msg::TestResult { id, latency_ms });
+        let result = match (profile, probe.enabled, probe.url.as_deref()) {
+            (Some(profile), true, Some(url)) => test_profile(&profile, url).map_err(Into::into),
+            _ => Ok(None),
+        };
+        let _ = tx.send(Msg::TestResult { id, result });
     });
 }
 
-fn run_test(profile: &Profile, id: uuid::Uuid, probe_url: &str) -> anyhow::Result<u64> {
-    use std::process::{Command, Stdio};
+fn test_profile(profile: &Profile, url: &str) -> anyhow::Result<Option<u64>> {
+    let core = Core::load().context("Profile test failed")?;
+    Ok(run_test(&core, profile, url)
+        .inspect_err(|error| tracing::warn!("profile test failed: {error:#}"))
+        .ok())
+}
 
+fn run_test(core: &Core, profile: &Profile, probe_url: &str) -> anyhow::Result<u64> {
     let probe = crate::config::profile::parse_connectivity_probe_url(probe_url)?;
-
     let socks_port = crate::net::allocate_loopback_port()?;
-
-    let config_path = write_test_config(profile, id, socks_port)?;
-
-    let singbox_bin = std::env::var("SING_BOX_PATH").unwrap_or_else(|_| "sing-box".to_string());
-    let mut child = Command::new(&singbox_bin)
-        .args(["run", "-c", config_path.to_string_lossy().as_ref()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("failed to spawn {singbox_bin}"))?;
-
-    let cleanup = |child: &mut std::process::Child| {
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = std::fs::remove_file(&config_path);
-    };
+    let config = write_test_config(profile, socks_port)?;
+    let _process = core.spawn_probe(&config)?;
 
     let addr = format!("127.0.0.1:{socks_port}");
     let deadline = Instant::now() + Duration::from_secs(3);
-    let ready = loop {
-        if Instant::now() >= deadline {
-            break false;
-        }
-        if TcpStream::connect(&addr).is_ok() {
-            break true;
+    while Instant::now() < deadline {
+        if let Ok(stream) = TcpStream::connect(&addr) {
+            return socks5_connect_latency(stream, &probe);
         }
         thread::sleep(Duration::from_millis(80));
-    };
-
-    if !ready {
-        cleanup(&mut child);
-        anyhow::bail!("sing-box did not open SOCKS5 port within 3 s");
     }
-
-    let result = socks5_connect_latency(&addr, &probe);
-    cleanup(&mut child);
-    result
+    anyhow::bail!("sing-box did not open SOCKS5 port within 3 s")
 }
 
-fn write_test_config(
-    profile: &Profile,
-    id: uuid::Uuid,
-    socks_port: u16,
-) -> anyhow::Result<std::path::PathBuf> {
+fn write_test_config(profile: &Profile, socks_port: u16) -> anyhow::Result<TempPath> {
     let config = crate::singbox::config::generate_test_config(profile, socks_port)?;
     crate::paths::ensure_runtime_dir()?;
-    let path = crate::paths::temp_test_config_path(&id)?;
-    crate::atomic_write::write(&path, serde_json::to_string(&config)?.as_bytes())?;
-    Ok(path)
+    let path = crate::paths::temp_test_config_path(&profile.id)?;
+    crate::atomic_write::write(&path, &serde_json::to_vec(&config)?)?;
+    Ok(TempPath::try_from_path(path)?)
 }
 
-fn socks5_connect_latency(addr: &str, probe: &url::Url) -> anyhow::Result<u64> {
+fn socks5_connect_latency(mut stream: TcpStream, probe: &url::Url) -> anyhow::Result<u64> {
     let host = probe
         .host_str()
         .context("connectivity probe URL is missing a host")?;
@@ -103,7 +70,6 @@ fn socks5_connect_latency(addr: &str, probe: &url::Url) -> anyhow::Result<u64> {
     let port = probe
         .port_or_known_default()
         .context("connectivity probe URL has no port")?;
-    let mut stream = TcpStream::connect(addr)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
 
@@ -190,17 +156,20 @@ mod tests {
     }
 
     #[test]
-    fn latency_test_config_is_private() {
+    fn latency_test_config_is_private_and_removed_on_drop() {
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let runtime = tempfile::tempdir().unwrap();
         let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
         let profile =
             Profile::new_vless("Test".into(), "1.2.3.4".into(), 443, "secret-uuid".into());
-        let path = write_test_config(&profile, uuid::Uuid::new_v4(), 1080).unwrap();
+        let path = write_test_config(&profile, 1080).unwrap();
 
         assert_eq!(
-            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+        let config_path = path.to_path_buf();
+        drop(path);
+        assert!(!config_path.exists());
     }
 }

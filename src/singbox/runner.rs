@@ -1,26 +1,17 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
-use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::process::{ChildStderr, Stdio};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 
 use crate::config::profile::{Profile, RoutingFallback};
+use crate::singbox::command::{BinaryBeingWritten, START_CANCELLED, stop_child};
 use crate::singbox::config::{GeoAvailability, RoutingInput, generate_config};
+use crate::singbox::core::Core;
 use crate::singbox::process_handle::ProcessHandle;
-
-fn resolve_singbox_binary() -> String {
-    std::env::var("SING_BOX_PATH").unwrap_or_else(|_| "sing-box".to_string())
-}
-
-static SINGBOX_BINARY: OnceLock<String> = OnceLock::new();
-
-fn singbox_binary() -> &'static str {
-    SINGBOX_BINARY.get_or_init(resolve_singbox_binary)
-}
 
 fn write_config(
     profile: &Profile,
@@ -42,58 +33,6 @@ fn write_config(
         .with_context(|| format!("Failed to write config to {:?}", path))?;
 
     Ok(path)
-}
-
-fn check_config(path: &PathBuf, cancelled: &dyn Fn() -> bool) -> Result<()> {
-    let mut command = Command::new(singbox_binary());
-    command
-        .arg("check")
-        .arg("--disable-color")
-        .arg("-c")
-        .arg(path);
-    let (status, stderr) = run_until_exit(command, cancelled)
-        .with_context(|| format!("Failed to run {} check", singbox_binary()))?;
-
-    if !status.success() {
-        anyhow::bail!("sing-box config validation failed: {}", stderr);
-    }
-
-    Ok(())
-}
-
-fn run_until_exit(
-    mut command: Command,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<(ExitStatus, String)> {
-    let mut child = spawn_singbox(command.stdout(Stdio::null()).stderr(Stdio::piped()))?;
-    let stderr = child.stderr.take().map(|mut stderr| {
-        thread::spawn(move || {
-            let mut text = String::new();
-            let _ = stderr.read_to_string(&mut text);
-            text
-        })
-    });
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if cancelled() {
-            stop_child(&mut child);
-            anyhow::bail!(START_CANCELLED);
-        }
-        thread::sleep(Duration::from_millis(10));
-    };
-    let stderr = stderr
-        .and_then(|reader| reader.join().ok())
-        .unwrap_or_default();
-    Ok((status, stderr))
-}
-
-const START_CANCELLED: &str = "sing-box start was cancelled";
-
-fn stop_child(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 fn collect_geo_availability(required: &[crate::geo::RuleSet]) -> GeoAvailability {
@@ -124,6 +63,7 @@ pub fn start(
     input: RoutingInput,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<StartedSingBox> {
+    let core = Core::load_cancellable(cancelled)?;
     let RoutingInput { settings, routing } = input;
     let geo = collect_geo_availability(&crate::route_plan::active_rule_sets(settings, routing));
     let plan = crate::route_plan::RoutePlan::for_settings(settings, routing);
@@ -142,13 +82,13 @@ pub fn start(
                 clash_api_port,
             )?;
             if !config_validated {
-                check_config(&config_path, cancelled)?;
+                core.check_config(&config_path, cancelled)?;
                 config_validated = true;
             }
             if cancelled() {
                 anyhow::bail!(START_CANCELLED);
             }
-            spawn_and_wait(&config_path, clash_api_port, cancelled)
+            spawn_and_wait(&core, &config_path, clash_api_port, cancelled)
         },
     )?;
     Ok(StartedSingBox {
@@ -189,27 +129,6 @@ pub enum NotReady {
     TunNotPermitted,
 }
 
-#[derive(Debug)]
-struct BinaryBeingWritten;
-
-impl std::fmt::Display for BinaryBeingWritten {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the sing-box binary is being written")
-    }
-}
-
-fn spawn_singbox(command: &mut Command) -> Result<Child> {
-    command.spawn().map_err(|error| {
-        let being_written = error.raw_os_error() == Some(libc::ETXTBSY);
-        let error = anyhow::Error::from(error);
-        if being_written {
-            error.context(BinaryBeingWritten)
-        } else {
-            error
-        }
-    })
-}
-
 pub fn not_ready(error: &anyhow::Error) -> Option<NotReady> {
     if error.downcast_ref::<BinaryBeingWritten>().is_some() {
         return Some(NotReady::BinaryBeingWritten);
@@ -238,20 +157,12 @@ fn mentions_exact_loopback_port(error: &str, port: u16) -> bool {
 }
 
 fn spawn_and_wait(
-    config_path: &PathBuf,
+    core: &Core,
+    config_path: &Path,
     clash_api_port: u16,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ProcessHandle> {
-    let mut child = spawn_singbox(
-        Command::new(singbox_binary())
-            .arg("run")
-            .arg("-c")
-            .arg(config_path)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped()),
-    )
-    .with_context(|| format!("Failed to start sing-box (binary: {})", singbox_binary()))?;
-
+    let mut child = core.spawn(config_path, Stdio::piped())?;
     let deadline = std::time::Instant::now() + Duration::from_millis(300);
     loop {
         match child.try_wait() {
@@ -305,28 +216,21 @@ mod tests {
     use super::*;
     use crate::config::profile::{Profile, Settings};
     use crate::config::routing::RoutingConfig;
+    use crate::singbox::command::spawn_singbox;
+    use crate::singbox::core::development_path;
+    use crate::test_helpers::{ENV_LOCK, EnvVarGuard};
     use std::cell::RefCell;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
 
     const TEST_CLASH_PORT: u16 = 41390;
 
     #[test]
-    fn singbox_binary_resolution() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        unsafe { std::env::remove_var("SING_BOX_PATH") };
-        assert_eq!(resolve_singbox_binary(), "sing-box");
-
-        unsafe { std::env::set_var("SING_BOX_PATH", "/usr/local/bin/sing-box") };
-        assert_eq!(resolve_singbox_binary(), "/usr/local/bin/sing-box");
-        unsafe { std::env::remove_var("SING_BOX_PATH") };
-    }
-
-    #[test]
     fn write_config_creates_valid_json() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap();
         let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
+        let _runtime = EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
         let profile = Profile::new_vless(
             "Test".to_string(),
             "1.2.3.4".to_string(),
@@ -365,9 +269,9 @@ mod tests {
 
     #[test]
     fn collect_geo_availability_is_empty_when_no_files() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let _state = crate::test_helpers::EnvVarGuard::set("XDG_STATE_HOME", dir.path());
+        let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let geo = collect_geo_availability(crate::geo::RULE_SETS);
         assert!(geo.rule_sets.is_empty());
     }
@@ -375,9 +279,9 @@ mod tests {
     #[test]
     fn collect_geo_availability_lists_the_usable_required_rule_sets_by_tag() {
         use crate::route_plan::RoutePlan;
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let _state = crate::test_helpers::EnvVarGuard::set("XDG_STATE_HOME", dir.path());
+        let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let gm = crate::geo::GeoManager::new().unwrap();
         let bypass_ru = RoutePlan::for_mode("bypass_ru", &RoutingConfig::default());
         let required: Vec<_> = bypass_ru.rule_sets().cloned().collect();
@@ -410,18 +314,20 @@ mod tests {
         assert!(!collect_geo_availability(&required).lacks_rule_sets_of(&bypass_ru));
     }
 
-    fn sing_box_on_path() -> bool {
-        let found = Command::new("sh")
-            .args(["-c", "command -v sing-box >/dev/null 2>&1"])
-            .status()
-            .is_ok_and(|status| status.success());
-        if !found {
-            eprintln!("skipping: sing-box not on PATH");
+    fn test_core() -> Option<Core> {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let path = development_path();
+        if std::env::var_os("SING_BOX_PATH").is_none() && !path.is_file() {
+            return None;
         }
-        found
+        Some(Core::verified(&path, &|| false).expect("verify sing-box test binary"))
     }
 
-    fn check_generated_config(profile: &Profile) -> Result<()> {
+    fn check_generated_config(core: &Core, profile: &Profile) -> Result<()> {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir()?;
+        let _runtime = EnvVarGuard::set("XDG_RUNTIME_DIR", dir.path());
+        let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         let path = write_config(
             profile,
             RoutingInput {
@@ -432,9 +338,7 @@ mod tests {
             false,
             TEST_CLASH_PORT,
         )?;
-        let result = check_config(&path, &|| false);
-        let _ = fs::remove_file(&path);
-        result
+        core.check_config(&path, &|| false)
     }
 
     fn vmess_with_transport(transport: crate::config::profile::TransportConfig) -> Profile {
@@ -451,40 +355,26 @@ mod tests {
 
     #[test]
     fn check_config_accepts_a_minimal_profile() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         let profile =
             Profile::new_vless("T".to_string(), "1.1.1.1".to_string(), 443, "u".to_string());
-        check_generated_config(&profile).expect("sing-box rejected a minimal vless profile");
+        check_generated_config(&core, &profile).expect("sing-box rejected a minimal vless profile");
     }
 
     #[test]
     fn check_config_accepts_hysteria2_gecko() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         let profile = crate::config::profile::parse_share_link(
             "hysteria2://p@1.1.1.1:443?obfs=gecko&obfs-password=ob&minPacketSize=512&maxPacketSize=1200#G",
         )
         .unwrap();
-        check_generated_config(&profile).expect("sing-box rejected a gecko hysteria2 profile");
+        check_generated_config(&core, &profile)
+            .expect("sing-box rejected a gecko hysteria2 profile");
     }
 
     #[test]
     fn check_config_accepts_hysteria2_port_hopping_interval() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         let mut profile = crate::config::profile::parse_share_link(
             "hysteria2://p@1.1.1.1:443?mport=20000-30000#H",
         )
@@ -493,47 +383,32 @@ mod tests {
             cfg.hop_interval_secs = Some(10);
             cfg.hop_interval_max_secs = Some(20);
         }
-        check_generated_config(&profile).expect("sing-box rejected a hop interval range");
+        check_generated_config(&core, &profile).expect("sing-box rejected a hop interval range");
     }
 
     #[test]
     fn check_config_accepts_disable_sni() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         let profile = crate::config::profile::parse_share_link(
             "trojan://pw@1.1.1.1:443?security=tls&sni=cover.example&disable_sni=1#T",
         )
         .unwrap();
-        check_generated_config(&profile).expect("sing-box rejected disable_sni");
+        check_generated_config(&core, &profile).expect("sing-box rejected disable_sni");
     }
 
     #[test]
     fn check_config_accepts_websocket_early_data() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         let profile = crate::config::profile::parse_share_link(
             "vless://00000000-0000-4000-8000-000000000001@1.1.1.1:443?type=ws&security=tls&sni=v.example&path=%2Fws%3Fed%3D2048#S",
         )
         .unwrap();
-        check_generated_config(&profile).expect("sing-box rejected websocket early data");
+        check_generated_config(&core, &profile).expect("sing-box rejected websocket early data");
     }
 
     #[test]
     fn check_config_accepts_a_fragmented_tls_hello() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         let fm = urlencoding::encode(
             r#"{"tcp":[{"type":"fragment","settings":{"packets":"tlshello"}}]}"#,
         );
@@ -541,18 +416,13 @@ mod tests {
             "vless://00000000-0000-4000-8000-000000000001@1.1.1.1:443?type=tcp&security=tls&sni=v.example&fm={fm}#V"
         ))
         .unwrap();
-        check_generated_config(&profile).expect("sing-box rejected a fragmented TLS hello");
+        check_generated_config(&core, &profile).expect("sing-box rejected a fragmented TLS hello");
     }
 
     #[test]
     fn check_config_accepts_every_generated_transport() {
         use crate::config::profile::{TransportConfig, TransportType};
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         for kind in [
             TransportType::Ws,
             TransportType::Http,
@@ -568,7 +438,7 @@ mod tests {
                 headers: Default::default(),
                 early_data: None,
             });
-            check_generated_config(&profile)
+            check_generated_config(&core, &profile)
                 .unwrap_or_else(|error| panic!("sing-box rejected {kind:?}: {error:#}"));
         }
     }
@@ -576,12 +446,7 @@ mod tests {
     #[test]
     fn check_config_runs_shadowsocks_plugins_sing_box_ships_and_names_others() {
         use crate::config::profile::{ProtocolConfig, ShadowsocksCipher, ShadowsocksConfig};
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         let with_plugin = |plugin: &str| {
             let mut profile = Profile::new_vless(
                 "T".to_string(),
@@ -600,10 +465,10 @@ mod tests {
         };
 
         for plugin in ["obfs-local;obfs=http;obfs-host=a.example", "v2ray-plugin"] {
-            check_generated_config(&with_plugin(plugin))
+            check_generated_config(&core, &with_plugin(plugin))
                 .unwrap_or_else(|error| panic!("sing-box rejected {plugin}: {error:#}"));
         }
-        let error = check_generated_config(&with_plugin("kcptun"))
+        let error = check_generated_config(&core, &with_plugin("kcptun"))
             .unwrap_err()
             .to_string();
         assert!(error.contains("plugin not found: kcptun"), "{error}");
@@ -612,12 +477,7 @@ mod tests {
     #[test]
     fn check_config_accepts_hysteria2_port_hopping() {
         use crate::config::profile::{Hysteria2Config, ProtocolConfig};
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         let mut profile =
             Profile::new_vless("T".to_string(), "1.1.1.1".to_string(), 443, "u".to_string());
         profile.config = ProtocolConfig::Hysteria2(Hysteria2Config {
@@ -628,18 +488,13 @@ mod tests {
             .share_link_params
             .insert("mport".to_string(), "20000-30000,443".into());
 
-        check_generated_config(&profile).expect("sing-box rejected Hysteria2 port hopping");
+        check_generated_config(&core, &profile).expect("sing-box rejected Hysteria2 port hopping");
     }
 
     #[test]
     fn check_config_accepts_plain_vmess_and_tcp_http_header_without_tls() {
         use crate::config::profile::{ProtocolConfig, Security, TransportConfig, TransportType};
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         for kind in [TransportType::Ws, TransportType::Http] {
             let mut profile = vmess_with_transport(TransportConfig {
                 kind,
@@ -655,19 +510,14 @@ mod tests {
             profile
                 .share_link_params
                 .insert("headerType".to_string(), "http".into());
-            check_generated_config(&profile).expect("sing-box rejected VMess without TLS");
+            check_generated_config(&core, &profile).expect("sing-box rejected VMess without TLS");
         }
     }
 
     #[test]
     fn check_config_reports_an_unknown_transport_without_colors() {
         use crate::config::profile::{TransportConfig, TransportType};
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let runtime = tempfile::tempdir().unwrap();
-        let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
-        if !sing_box_on_path() {
-            return;
-        }
+        let Some(core) = test_core() else { return };
         let profile = vmess_with_transport(TransportConfig {
             kind: TransportType::Other("xhttp".to_string()),
             path: None,
@@ -677,31 +527,12 @@ mod tests {
             early_data: None,
         });
 
-        let error = check_generated_config(&profile).unwrap_err().to_string();
+        let error = check_generated_config(&core, &profile)
+            .unwrap_err()
+            .to_string();
 
         assert!(error.contains("unknown transport type: xhttp"), "{error}");
         assert!(!error.contains('\u{1b}'), "{error:?}");
-    }
-
-    #[test]
-    fn run_until_exit_stops_a_cancelled_process() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let mut command = Command::new("sleep");
-        command.arg("5");
-        let started = std::time::Instant::now();
-        let error = run_until_exit(command, &|| true).unwrap_err();
-        assert_eq!(error.to_string(), START_CANCELLED);
-        assert!(started.elapsed() < Duration::from_secs(2));
-    }
-
-    #[test]
-    fn run_until_exit_returns_the_status_and_stderr() {
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let mut command = Command::new("sh");
-        command.args(["-c", "echo rejected >&2; exit 3"]);
-        let (status, stderr) = run_until_exit(command, &|| false).unwrap();
-        assert_eq!(status.code(), Some(3));
-        assert_eq!(stderr.trim(), "rejected");
     }
 
     fn conflict_stderr(port: impl std::fmt::Display) -> anyhow::Error {
@@ -714,7 +545,7 @@ mod tests {
     fn only_a_spawn_of_a_binary_still_open_for_writing_reads_as_being_written() {
         use std::os::unix::fs::PermissionsExt;
 
-        let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("sing-box");
         let writer = fs::File::create(&binary).unwrap();

@@ -5,9 +5,9 @@ pkgrel=1
 pkgdesc="Terminal VPN client for Arch Linux with vim navigation"
 arch=('x86_64' 'aarch64')
 url="https://github.com/yarikov/kvn"
-license=('MIT')
+license=('MIT' 'GPL-3.0-or-later')
 install=kvn.install
-depends=('gcc-libs' 'dbus' 'libcap' 'sing-box>=1.14')
+depends=('gcc-libs' 'dbus' 'libcap')
 optdepends=(
     'xdg-utils: open the project support page from the TUI'
     'wl-clipboard: clipboard integration on Wayland'
@@ -17,14 +17,17 @@ optdepends=(
 makedepends=('cargo' 'rust')
 provides=('kvn-tui')
 conflicts=('kvn-tui')
-# sing-box >= 1.14 required for valid config generation
-source=()
-options=('!lto' '!debug')
-sha256sums=()
+source "$(dirname "${BASH_SOURCE[0]}")/../../contrib/sing-box-meta.sh" || return 1
+_release="https://github.com/SagerNet/sing-box/releases/download/v$_sing_box_version"
+source_x86_64=("$_release/$_x86_64_archive")
+source_aarch64=("$_release/$_aarch64_archive")
+sha256sums_x86_64=("$_x86_64_sha256")
+sha256sums_aarch64=("$_aarch64_sha256")
+options=('!lto' '!debug' '!strip')
 
 build() {
     cd "$startdir/../../"
-    cargo build --release --locked
+    cargo build --release --locked --features bundled-core
 }
 
 package() {
@@ -33,8 +36,16 @@ package() {
     ln -s kvn "$pkgdir/usr/bin/kvn-tui"
     install -Dm644 contrib/kvn.service "$pkgdir/usr/lib/systemd/user/kvn.service"
     ln -s kvn.service "$pkgdir/usr/lib/systemd/user/kvn-tui.service"
-    install -Dm644 contrib/kvn-sing-box-capabilities.hook \
-        "$pkgdir/usr/share/libalpm/hooks/kvn-sing-box-capabilities.hook"
+    local archive_var="_${CARCH}_archive"
+    local archive=${!archive_var}
+    local core="$srcdir/${archive%.tar.gz}"
+    local dest="$pkgdir/usr/lib/kvn/cores"
+    install -Dm755 "$core/sing-box" "$dest/$_sing_box_version/sing-box"
+    install -Dm644 "$core/libcronet.so" "$dest/$_sing_box_version/libcronet.so"
+    ln -s "$_sing_box_version/sing-box" "$dest/sing-box"
+    install -Dm644 "$core/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/sing-box"
+    printf 'sing-box %s\nhttps://github.com/SagerNet/sing-box/tree/v%s\n' \
+        "$_sing_box_version" "$_sing_box_version" > "$pkgdir/usr/share/licenses/$pkgname/sing-box-source"
     install -Dm644 assets/icons/kvn.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/kvn.svg"
     local set
     for set in papercraft arcade; do

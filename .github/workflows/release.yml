@@ -7,84 +7,55 @@ on:
       - completed
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+  CI_SHA: ${{ github.event.workflow_run.head_sha }}
 
 jobs:
-  build:
-    if: github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-latest
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_branch }}
-
-      - name: Install Rust
-        uses: ./.github/actions/rust-toolchain
-
-      - name: Build release
-        run: cargo build --release --locked
-
-      - name: Prepare package
-        env:
-          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          VERSION=${RELEASE_TAG#v}
-          SUFFIX="${VERSION}-${ARCH}-linux"
-          PACKAGE_DIR="kvn-${SUFFIX}"
-          mkdir -p "$PACKAGE_DIR"
-          cp target/release/kvn "$PACKAGE_DIR/"
-          ln -s kvn "$PACKAGE_DIR/kvn-tui"
-          ln -s kvn.service "$PACKAGE_DIR/kvn-tui.service"
-          cp contrib/kvn.service contrib/kvn-sing-box-capabilities.hook LICENSE "$PACKAGE_DIR/"
-          cp assets/icons/{kvn.svg,papercraft.svg.tpl,arcade.svg.tpl} "$PACKAGE_DIR/"
-          tar czf "${PACKAGE_DIR}.tar.gz" "$PACKAGE_DIR"
-          if [[ "$ARCH" == x86_64 ]]; then
-            cp "${PACKAGE_DIR}.tar.gz" "kvn-tui-${SUFFIX}.tar.gz"
-          fi
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-assets-${{ matrix.arch }}
-          path: kvn-*-${{ matrix.arch }}-linux.tar.gz
-          if-no-files-found: error
-
   release:
-    needs: build
-    if: github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    permissions:
+      actions: read
+      contents: write
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_branch }}
+          ref: refs/tags/${{ github.event.workflow_run.head_branch }}
           fetch-depth: 0
 
-      - name: Debug tag info
+      - name: Verify the release tag
+        id: tag
         run: |
-          echo "head_branch: ${{ github.event.workflow_run.head_branch }}"
-          echo "head_sha: ${{ github.event.workflow_run.head_sha }}"
+          test "$(git rev-parse HEAD)" = "$CI_SHA"
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Download artifacts
         uses: actions/download-artifact@v8
         with:
           pattern: release-assets-*
           merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: release-assets
 
-      - name: Generate checksums
-        env:
-          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+      - name: Verify the release archives
+        working-directory: release-assets
         run: |
-          VERSION=${RELEASE_TAG#v}
-          sha256sum "kvn-${VERSION}-"{x86_64,aarch64}-linux.tar.gz \
-                    "kvn-tui-${VERSION}-x86_64-linux.tar.gz" > checksums.txt
+          version=${RELEASE_TAG#v}
+          cat checksums-{x86_64,aarch64}.txt > checksums.txt
+          sha256sum --check checksums.txt
+          test -f "kvn-$version-x86_64-linux.tar.gz"
+          test -f "kvn-$version-aarch64-linux.tar.gz"
+          cmp "kvn-$version-x86_64-linux.tar.gz" "kvn-tui-$version-x86_64-linux.tar.gz"
 
       - name: Generate categorized release notes
         uses: orhun/git-cliff-action@v4.9.1
@@ -106,12 +77,29 @@ jobs:
           cat release-notes.md >> upgrade.md
           mv upgrade.md release-notes.md
 
+      - name: Record the bundled sing-box version
+        run: |
+          source contrib/sing-box-meta.sh
+          version=${_sing_box_version:?}
+          printf '\nBundled sing-box [%s](https://github.com/SagerNet/sing-box/releases/tag/v%s)\n' "$version" "$version" >> release-notes.md
+
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event.workflow_run.head_branch }}
           target_commitish: ${{ github.event.workflow_run.head_sha }}
+          fail_on_unmatched_files: true
           files: |
-            kvn-*-linux.tar.gz
-            checksums.txt
+            release-assets/kvn-${{ steps.tag.outputs.version }}-x86_64-linux.tar.gz
+            release-assets/kvn-${{ steps.tag.outputs.version }}-aarch64-linux.tar.gz
+            release-assets/kvn-tui-${{ steps.tag.outputs.version }}-x86_64-linux.tar.gz
+            release-assets/checksums.txt
           body_path: release-notes.md
+
+  aur:
+    needs: release
+    uses: ./.github/workflows/aur.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

@@ -128,7 +128,7 @@ pub enum Msg {
     ThemeChanged(Theme),
     TestResult {
         id: Uuid,
-        latency_ms: Option<u64>,
+        result: Result<Option<u64>, IpcError>,
     },
 }
 

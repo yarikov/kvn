@@ -18,14 +18,14 @@ The app does **not** implement VPN protocols itself. It is a configuration gener
 
 ```bash
 cargo build --release          # release build
-cargo test                     # run all tests
+cargo test --workspace         # run all tests, including the sing-box manifest tests
 cargo test ui::layout          # run a single module's tests
 INSTA_UPDATE=always cargo test # run tests and auto-accept snapshot changes
 cargo insta test --check --unreferenced=reject  # what CI checks: snapshots match, none orphaned
-cargo fmt                      # format (required before committing)
-cargo clippy --all-targets --all-features -- -D warnings  # lint; CI fails on any warning
+cargo fmt --all                # format (required before committing)
+cargo clippy --workspace --all-targets --all-features -- -D warnings  # lint; CI fails on any warning
 cargo clippy -- -D warnings    # lint the release configuration: no features, no test targets (CI gate)
-cargo llvm-cov --summary-only  # coverage report; both region & line totals must stay ≥ 90 % (CI gate)
+cargo llvm-cov --workspace --summary-only  # coverage report; both region & line totals must stay ≥ 90 % (CI gate)
 cargo deny check all           # dependency licenses, advisories, bans, sources (CI gate, deny.toml)
 ```
 
@@ -71,7 +71,7 @@ The rules behind each gate live in § Testing Patterns, § Coverage Policy, and 
 | `palette` | `src/ui/palette.rs`, `themes/*.toml`, `build.rs` | 22 vendored Omarchy palettes; `build.rs` compiles `themes/*.toml` into a `BUNDLED` static at compile time (no runtime TOML parsing) |
 | `config` | `src/config.rs`, `src/config/profile.rs`, `src/config/routing.rs`, `src/config/subscription.rs`, `src/config/json_pointer.rs`, `src/config/merge.rs` + `src/config/merge/resolution.rs`, `src/config/recovery.rs` | JSON config I/O (`profiles.json` and `settings.json`, each loaded, validated and saved on its own, with an older combined `profiles.json` split settings-first), profile and subscription struct definitions, subscription fetcher; `routing` is `~/.config/kvn/routing.json` (`RoutingConfig`: the declared rule-sets, created with the defaults, checked on load); `merge` is the UUID-aware three-way merge and `merge::resolution` builds the `YOUR EDIT` / `CURRENT` conflict document; `recovery` preserves and rotates copies in `recovery/` (three per kind); `json_pointer::JsonIndex` indexes every RFC 6901 pointer of a JSON text in one pass and answers its line (exact, or the nearest present ancestor) |
 | `config::profile` submodules | `src/config/profile/{diagnostic,json_schema,protocol,protocol_options,protocol_config,tls,entry,schedule,subscription,routing,settings,settings_document,profiles_document,schema,migrate,dns}.rs`, `src/config/profile/share_link{.rs,/parse.rs,/encode.rs,/finalmask.rs}` | One persisted type per submodule, behind a `pub use` facade; see [`src/config/AGENTS.md`](src/config/AGENTS.md) § Module Layout |
-| `singbox` | `src/singbox.rs`, `src/singbox/config.rs`, `src/singbox/outbound.rs`, `src/singbox/runner.rs`, `src/singbox/clash_api.rs`, `src/singbox/process_handle.rs` | Process lifecycle: allocate a free Clash API port, write temp config, run `sing-box check`, spawn `sing-box run`, retry a lost port race, stop on disconnect (SIGTERM, then SIGKILL after `STOP_GRACE_PERIOD`); Clash API client for live traffic stats; `Child` wrapper carrying the process's Clash API port |
+| `singbox` | `src/singbox.rs`, `src/singbox/core.rs`, `src/singbox/command.rs`, `src/singbox/config.rs`, `src/singbox/outbound.rs`, `src/singbox/runner.rs`, `src/singbox/clash_api.rs`, `src/singbox/process_handle.rs` | Process lifecycle: allocate a free Clash API port, write temp config, run `sing-box check`, spawn `sing-box run`, retry a lost port race, stop on disconnect (SIGTERM, then SIGKILL after `STOP_GRACE_PERIOD`); Clash API client for live traffic stats; `Child` wrapper carrying the process's Clash API port |
 | `geo` | `src/geo.rs` | The `RuleSet` entity (tag, geoip/geosite kind, URL), the default catalog `routing.json` starts from, and the tags of each region's rule-sets; downloads and caches them for sing-box routing, with the source URL of each file in `metadata.json` |
 | `route_plan` | `src/route_plan.rs` | Pure translation of the routing mode into a `RoutePlan` (ordered rule-set → outbound entries, private-network rule, `final`, fallback) and the list of rule-sets the current settings need |
 | `paths` | `src/paths.rs`, `src/paths/migration.rs` | Every file path kvn uses: config (`~/.config/kvn/`), state (`$XDG_STATE_HOME/kvn/`) and runtime (`$XDG_RUNTIME_DIR/kvn/`) |
@@ -114,7 +114,7 @@ The Omarchy bar widget is not in this repository: it is the standalone [omakvn](
 ## Build System & Dependencies
 
 - **Rust**: edition 2024, minimum version 1.98 (`rust-version` in `Cargo.toml`); CI builds and releases with exactly that version, so std APIs stabilized later fail CI
-- **External binary**: `sing-box` must be installed separately and available on `$PATH` (or via `SING_BOX_PATH` env var)
+- **External binary**: packages include the exact sing-box from `cores.toml`. See `CONTRIBUTING.md` for the update process.
 - **Key crates**: `ratatui` + `crossterm` (TUI), `serde` + `serde_json` (config), `schemars` (config JSON Schema), `zbus` (D-Bus), `ureq` (HTTP), `tracing` (logs), `anyhow` (errors)
 
 Run a release build (no root required when sing-box has capabilities). The
@@ -209,8 +209,8 @@ Rules of thumb:
 - Enums use `#[serde(rename_all = "snake_case")]` or `"lowercase"` as appropriate.
 
 ### Formatting & Linting
-- Run `cargo fmt` before committing to keep the codebase consistent.
-- Run both clippy passes from § Commands — `cargo clippy --all-targets --all-features -- -D warnings` and `cargo clippy -- -D warnings` for the release configuration — and fix any warnings before committing.
+- Run `cargo fmt --all` before committing to keep the codebase consistent.
+- Run both clippy passes from § Commands and fix any warnings before committing.
 - The project uses the default `rustfmt` configuration (no `rustfmt.toml`).
 
 ### Naming
@@ -226,7 +226,7 @@ Rules of thumb:
 
 - Unit tests are co-located in `#[cfg(test)] mod tests` blocks at the bottom of each source file. `tests/cli_invocation.rs` holds the integration tests that run the built binary. `tests/comment_policy.rs` checks the comment rules in § Comments and Self-Documenting Code.
 - `src/test_helpers.rs` provides shared test utilities (e.g., `model_with_profiles`).
-- Tests should not depend on external network or the `sing-box` binary unless explicitly marked `#[ignore]` (or guarded by a `command -v sing-box` runtime check).
+- Tests should not depend on external network or the `sing-box` binary unless explicitly marked `#[ignore]` (or guarded by a runtime check for the packaged core or explicit `SING_BOX_PATH`).
 - Use `tempfile` for file-system tests; use `NamedTempFile` / `tempdir()` for isolation.
 - Tests that mutate process environment (`std::env::set_var`) **must** lock `crate::test_helpers::ENV_LOCK` to serialize against other env-touching tests. The same lock is required for tests that *read* the environment non-atomically — spawning a child process (execve/PATH lookup reads the env) or resolving an env-dependent path more than once — otherwise they race the mutating tests and fail intermittently.
 - Snapshot tests use [insta](https://insta.rs/). Regenerate with `INSTA_UPDATE=always cargo test`, then review the diffs before committing; with `cargo-insta` installed, `cargo insta review` walks them interactively instead. Pending `.snap.new` files are gitignored.
@@ -248,7 +248,7 @@ Rules of thumb:
   # Requires cargo-llvm-cov (install once: cargo install cargo-llvm-cov)
   # and llvm-tools-preview. On distros without the rustup component, set
   # LLVM_COV=/usr/bin/llvm-cov LLVM_PROFDATA=/usr/bin/llvm-profdata.
-  cargo llvm-cov --summary-only
+  cargo llvm-cov --workspace --summary-only
   ```
 
   The `TOTAL` line shows region / function / line coverage. Both region and line numbers must be ≥ 90 % for CI to pass.
@@ -365,10 +365,10 @@ Any added, removed, or changed CLI command, option, or output updates
 
 1. Are you preserving atomic file writes for any new config files?
 2. Are you using `anyhow::Result`, and `tracing` instead of `println!` / `eprintln!` outside CLI output?
-3. Are tests added for new public functions, and does `cargo llvm-cov --summary-only` still report **≥ 90 %** region and line coverage?
+3. Are tests added for new public functions, and does `cargo llvm-cov --workspace --summary-only` still report **≥ 90 %** region and line coverage?
 4. Are you respecting the Arch-only constraint (no support for other distros or BSDs added silently)?
-5. Does the sing-box config generation remain valid for sing-box 1.14+?
-6. Have you run `cargo fmt`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo clippy -- -D warnings`, and (after a dependency change) `cargo deny check all`, and fixed what they report?
+5. Does the sing-box config generation remain valid for the pinned sing-box release?
+6. Have you run the formatting and lint checks in § Commands and, after a dependency change, `cargo deny check all`, and fixed what they report?
 7. Do all new files and directories use `kvn` rather than the legacy `kvn-tui` path namespace?
 8. Does the documentation match every changed path, file, command, configuration field, and user-visible behavior?
 9. Did you read the subsystem guide (§ Subsystem Guides) for every subsystem you changed, and put any new convention in exactly one guide?

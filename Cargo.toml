@@ -1,3 +1,6 @@
+[workspace]
+members = ["xtask"]
+
 [package]
 name = "kvn"
 version = "0.39.1"
@@ -73,9 +76,11 @@ notify = "9"
 tempfile = "3"
 
 [features]
+bundled-core = []
 docs-preview = []
 
 [build-dependencies]
+kvn-cores = { path = "xtask", version = "0.1.0" }
 serde = { version = "1.0", features = ["derive"] }
 toml = "1.1"
 

@@ -39,7 +39,21 @@ fn fmt_color(hex: &str) -> String {
     format!("Color::Rgb({r}, {g}, {b})")
 }
 
+fn configure_sing_box() {
+    println!("cargo::rerun-if-changed=cores.toml");
+    let metadata = kvn_cores::METADATA_PATH;
+    println!("cargo::rerun-if-changed={metadata}");
+    let core = kvn_cores::SingBox::parse(include_str!("cores.toml")).expect("invalid cores.toml");
+    assert!(
+        fs::read_to_string(metadata).is_ok_and(|contents| contents == core.shell_metadata()),
+        "run `cargo xtask sync-cores` to update {metadata} from cores.toml"
+    );
+    println!("cargo::rustc-env=KVN_SING_BOX_VERSION={}", core.version);
+}
+
 fn main() {
+    configure_sing_box();
+
     let theme_dir = Path::new("themes");
     println!("cargo:rerun-if-changed={}", theme_dir.display());
     println!("cargo:rerun-if-changed=build.rs");

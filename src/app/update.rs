@@ -117,11 +117,7 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             model.needs_redraw = true;
             vec![]
         }
-        Msg::TestResult { id, latency_ms } => {
-            model.testing_profiles.remove(&id);
-            model.profile_latencies.insert(id, latency_ms);
-            vec![Effect::BroadcastState]
-        }
+        Msg::TestResult { id, result } => connection::on_profile_tested(model, id, result),
         Msg::Mouse(_) | Msg::Paste(_) => vec![],
     }
 }
@@ -166,46 +162,5 @@ mod tests {
         let new_theme = crate::ui::styles::Theme::resolve("nord");
         let _ = update(&mut model, Msg::ThemeChanged(new_theme));
         assert_eq!(model.theme, new_theme);
-    }
-
-    #[test]
-    fn test_result_ok_stores_latency_and_clears_testing() {
-        let profiles = sample_profiles();
-        let id = profiles[0].id;
-        let mut model = model_with_profiles(profiles);
-        model.testing_profiles.insert(id);
-        let effects = update(
-            &mut model,
-            Msg::TestResult {
-                id,
-                latency_ms: Some(42),
-            },
-        );
-        assert!(!model.testing_profiles.contains(&id));
-        assert_eq!(model.profile_latencies.get(&id), Some(&Some(42)));
-        assert!(effects.iter().any(|e| matches!(e, Effect::BroadcastState)));
-    }
-
-    #[test]
-    fn test_result_err_stores_none_and_clears_testing() {
-        let profiles = sample_profiles();
-        let id = profiles[0].id;
-        let mut model = model_with_profiles(profiles);
-        model.profile_latencies.insert(id, Some(100));
-        model.testing_profiles.insert(id);
-        let effects = update(
-            &mut model,
-            Msg::TestResult {
-                id,
-                latency_ms: None,
-            },
-        );
-        assert!(!model.testing_profiles.contains(&id));
-        assert_eq!(
-            model.profile_latencies.get(&id),
-            Some(&None),
-            "failure stores None (shown as err in UI)"
-        );
-        assert!(effects.iter().any(|e| matches!(e, Effect::BroadcastState)));
     }
 }

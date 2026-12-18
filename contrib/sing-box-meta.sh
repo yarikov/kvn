@@ -1,0 +1,5 @@
+_sing_box_version=1.14.10
+_x86_64_archive=sing-box-1.14.10-linux-amd64.tar.gz
+_x86_64_sha256=735c69efe07748af75f29ab5cb6c75b233980cc8591cb8439b037e2d1d1d00ef
+_aarch64_archive=sing-box-1.14.10-linux-arm64.tar.gz
+_aarch64_sha256=93eb704158172adbc85b44670a3dc547db43efd4613a99400e84fdc079de7578

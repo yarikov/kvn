@@ -1072,6 +1072,7 @@ dependencies = [
  "dirs",
  "insta",
  "jiff",
+ "kvn-cores",
  "libc",
  "notify",
  "ratatui",
@@ -1092,6 +1093,16 @@ dependencies = [
  "uuid",
  "webpki-roots",
  "zbus",
+]
+
+[[package]]
+name = "kvn-cores"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "semver",
+ "serde",
+ "toml",
 ]
 
 [[package]]

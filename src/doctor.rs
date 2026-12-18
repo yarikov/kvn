@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use anyhow::Result;
 
@@ -12,8 +12,8 @@ use crate::config::routing::{RoutingConfig, RoutingProblem};
 use crate::config::{ConfigPaths, ConfigSource};
 use crate::onboarding::{IntegrationSetup, SetupState};
 use crate::services::integration_groups::{GroupStatus, IntegrationGroups};
+use crate::singbox::core::{self, Core};
 
-const MIN_SINGBOX_VERSION: (u64, u64, u64) = (1, 14, 0);
 const LEGACY_AUR_PACKAGE_LICENSE: &str = "usr/share/licenses/kvn-tui-bin/LICENSE";
 const FLUSH_CACHES_ACTION: &str = "org.freedesktop.resolve1.flush-caches";
 const POLKIT_DNS_ACTIONS: [&str; 6] = [
@@ -77,11 +77,11 @@ impl Check {
 }
 
 pub fn run() -> Result<()> {
-    run_at(Path::new("/"))
+    run_at(Path::new("/"), Core::load())
 }
 
-fn run_at(root: &Path) -> Result<()> {
-    let checks = collect(root);
+fn run_at(root: &Path, core: Result<Core>) -> Result<()> {
+    let checks = collect(root, core);
     print_report(&checks)?;
     let failures: usize = checks.iter().map(Check::failure_count).sum();
     if failures > 0 {
@@ -90,20 +90,11 @@ fn run_at(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn collect(root: &Path) -> Vec<Check> {
+fn collect(root: &Path, core: Result<Core>) -> Vec<Check> {
     let mut checks = vec![Check::pass(format!("kvn {}", env!("CARGO_PKG_VERSION")))];
     checks.extend(check_legacy_aur_package(root));
 
-    match find_singbox() {
-        Some(path) => {
-            checks.push(check_singbox_version(&path));
-            checks.push(check_capabilities(&path));
-        }
-        None => checks.push(Check::failure(
-            "sing-box was not found",
-            "Install it with `sudo pacman -S sing-box` or set SING_BOX_PATH.",
-        )),
-    }
+    checks.extend(check_singbox(core));
 
     checks.extend(check_migration());
     checks.extend(check_config());
@@ -171,14 +162,6 @@ fn check_legacy_aur_package(root: &Path) -> Option<Check> {
     })
 }
 
-fn find_singbox() -> Option<PathBuf> {
-    if let Some(value) = env::var_os("SING_BOX_PATH") {
-        let path = PathBuf::from(value);
-        return executable_file(&path).then_some(path);
-    }
-    find_on_path("sing-box")
-}
-
 fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH")?;
     env::split_paths(&path)
@@ -193,69 +176,25 @@ fn executable_file(path: &Path) -> bool {
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
-fn check_singbox_version(path: &Path) -> Check {
-    let display = path.display();
-    let output = Command::new(path).arg("version").output();
-    let Ok(output) = output else {
-        return Check::failure(
-            format!("sing-box found at {display}, but could not be executed"),
-            "Check the binary permissions or SING_BOX_PATH.",
-        );
-    };
-    if !output.status.success() {
-        return Check::failure(
-            format!("sing-box found at {display}, but `version` failed"),
-            "Reinstall sing-box and run `kvn doctor` again.",
-        );
+fn check_singbox(core: Result<Core>) -> Vec<Check> {
+    match core {
+        Ok(core) => vec![
+            Check::pass(format!(
+                "sing-box at {} (version {})",
+                core.path().display(),
+                core::VERSION
+            )),
+            check_capabilities(core.path()),
+        ],
+        Err(error) => vec![Check::failure(
+            format!("{error:#}"),
+            if core::BUNDLED {
+                "Reinstall the kvn package or release archive, then restart the kvn daemon."
+            } else {
+                "Set SING_BOX_PATH to the pinned sing-box executable."
+            },
+        )],
     }
-
-    let text = combined_output(&output);
-    match parse_version(&text) {
-        Some(version) if version >= MIN_SINGBOX_VERSION => Check::pass(format!(
-            "sing-box found: {display} ({})",
-            format_version(version)
-        )),
-        Some(version) => Check::failure(
-            format!(
-                "sing-box {} is too old; version {} or newer is required",
-                format_version(version),
-                format_version(MIN_SINGBOX_VERSION)
-            ),
-            "Upgrade it with `sudo pacman -Syu sing-box`.",
-        ),
-        None => Check::failure(
-            format!("could not determine the sing-box version from {display}"),
-            "Run `sing-box version` and verify that the installation is valid.",
-        ),
-    }
-}
-
-fn combined_output(output: &Output) -> String {
-    format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
-
-fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
-    text.split_whitespace().find_map(|word| {
-        let candidate = word
-            .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-')
-            .trim_start_matches('v');
-        let core = candidate
-            .split_once('-')
-            .map_or(candidate, |(core, _)| core);
-        let mut parts = core.split('.');
-        let major = parts.next()?.parse().ok()?;
-        let minor = parts.next()?.parse().ok()?;
-        let patch = parts.next()?.parse().ok()?;
-        Some((major, minor, patch))
-    })
-}
-
-fn format_version(version: (u64, u64, u64)) -> String {
-    format!("{}.{}.{}", version.0, version.1, version.2)
 }
 
 fn check_capabilities(path: &Path) -> Check {
@@ -274,12 +213,18 @@ fn check_capabilities(path: &Path) -> Check {
     {
         Check::pass("sing-box has cap_net_admin and cap_net_raw")
     } else {
-        Check::failure(
-            "sing-box is missing the capabilities required for TUN mode",
+        let remedy = if core::BUNDLED {
+            "Reinstall the kvn package or follow the release archive installation instructions."
+                .to_owned()
+        } else {
             format!(
                 "Run `sudo setcap cap_net_admin,cap_net_raw+ep {}`.",
                 path.display()
-            ),
+            )
+        };
+        Check::failure(
+            "sing-box is missing the capabilities required for TUN mode",
+            remedy,
         )
     }
 }
@@ -1060,23 +1005,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_release_and_prerelease_versions() {
-        assert_eq!(parse_version("sing-box version 1.13.15"), Some((1, 13, 15)));
-        assert_eq!(parse_version("sing-box v1.12.0-beta.1"), Some((1, 12, 0)));
-    }
-
-    #[test]
-    fn rejects_output_without_semver() {
-        assert_eq!(parse_version("sing-box development build"), None);
-    }
-
-    #[test]
-    fn version_comparison_rejects_old_releases() {
-        assert!((1, 13, 99) < MIN_SINGBOX_VERSION);
-        assert!((1, 14, 0) >= MIN_SINGBOX_VERSION);
-    }
-
-    #[test]
     fn executable_file_checks_execute_bits() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tool");
@@ -1113,40 +1041,11 @@ mod tests {
     }
 
     #[test]
-    fn singbox_version_check_covers_success_and_failures() {
-        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let dir = tempfile::tempdir().unwrap();
-
-        let current = executable(dir.path(), "current", "echo 'sing-box version 1.14.0'");
-        assert_eq!(check_singbox_version(&current).level, Level::Pass);
-
-        let old = executable(dir.path(), "old", "echo 'sing-box version 1.13.2'");
-        assert_eq!(check_singbox_version(&old).level, Level::Failure);
-
-        let unknown = executable(dir.path(), "unknown", "echo 'development build'");
-        assert_eq!(check_singbox_version(&unknown).level, Level::Failure);
-
-        let failing = executable(dir.path(), "failing", "exit 7");
-        assert_eq!(check_singbox_version(&failing).level, Level::Failure);
-
-        assert_eq!(
-            check_singbox_version(&dir.path().join("missing")).level,
-            Level::Failure
-        );
-    }
-
-    #[test]
-    fn path_and_singbox_resolution_use_environment() {
-        let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let binary = executable(dir.path(), "sing-box", "exit 0");
-        let _path = EnvGuard::set("PATH", dir.path());
-        let _override = EnvGuard::remove("SING_BOX_PATH");
-        assert_eq!(find_on_path("sing-box"), Some(binary.clone()));
-        assert_eq!(find_singbox(), Some(binary.clone()));
-
-        let _override = EnvGuard::set("SING_BOX_PATH", &binary);
-        assert_eq!(find_singbox(), Some(binary));
+    fn singbox_failure_includes_the_cause_and_skips_capabilities() {
+        let checks = check_singbox(Err(anyhow::anyhow!("wrong version").context("sing-box")));
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].level, Level::Failure);
+        assert_eq!(checks[0].message, "sing-box: wrong version");
     }
 
     #[test]
@@ -1944,7 +1843,11 @@ mod tests {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let bin = tempfile::tempdir().unwrap();
         let config = tempfile::tempdir().unwrap();
-        executable(bin.path(), "sing-box", "echo 'sing-box version 1.14.0'");
+        let core = executable(
+            bin.path(),
+            "sing-box",
+            &format!("echo 'sing-box version {}'", core::VERSION),
+        );
         executable(
             bin.path(),
             "getcap",
@@ -1961,11 +1864,10 @@ mod tests {
         executable(bin.path(), "wl-copy", "exit 0");
 
         let _path = EnvGuard::set("PATH", bin.path());
-        let _override = EnvGuard::remove("SING_BOX_PATH");
         let _xdg = EnvGuard::set("XDG_CONFIG_HOME", config.path());
         let _wayland = EnvGuard::set("WAYLAND_DISPLAY", "wayland-test");
         let root = current_polkit_root();
-        assert!(run_at(root.path()).is_ok());
+        assert!(run_at(root.path(), Core::verified(&core, &|| false)).is_ok());
     }
 
     #[test]
@@ -1977,10 +1879,15 @@ mod tests {
         executable(bin.path(), "pkcheck", "exit 2");
 
         let _path = EnvGuard::set("PATH", bin.path());
-        let _override = EnvGuard::remove("SING_BOX_PATH");
         let _xdg = EnvGuard::set("XDG_CONFIG_HOME", config.path());
         let _wayland = EnvGuard::remove("WAYLAND_DISPLAY");
         let _session = EnvGuard::remove("XDG_SESSION_TYPE");
-        assert!(run_at(config.path()).is_err());
+        assert!(
+            run_at(
+                config.path(),
+                Core::verified(&bin.path().join("sing-box"), &|| false)
+            )
+            .is_err()
+        );
     }
 }

@@ -93,8 +93,24 @@ yay -S kvn-bin \
   && systemctl --user enable --now kvn.service
 ```
 
-The package pulls in `sing-box` as a dependency and restores the TUN
-capabilities on `/usr/bin/sing-box` each time pacman upgrades it.
+Each kvn package includes the [exact sing-box release](cores.toml)
+tested with it. Upgrading the system copy of sing-box leaves kvn unchanged.
+See [Upgrading kvn](docs/upgrading.md#bundled-sing-box) for the transition
+from earlier packages.
+
+### Release archive
+
+Verify the archive for your architecture against the release's `checksums.txt`
+and extract it. From the extracted directory, install both binaries under
+`/opt/kvn`. This installation starts the daemon on demand.
+
+```bash
+sudo install -Dm755 kvn /opt/kvn/kvn
+sudo cp -R cores /opt/kvn/
+sudo install -Dm644 -t /opt/kvn LICENSE sing-box.LICENSE sing-box.SOURCE GPL-3.0.txt
+sudo setcap cap_net_admin,cap_net_raw+ep "$(readlink -e /opt/kvn/cores/sing-box)"
+/opt/kvn/kvn
+```
 
 ### Getting started
 
@@ -178,11 +194,11 @@ changes and how to remove the integration.
 
 ### Build from source
 
-Requires Rust 1.98+, sing-box 1.14+, `base-devel`, `dbus`, and a clipboard tool
+Requires Rust 1.98+, `base-devel`, `dbus`, and a clipboard tool
 (`wl-clipboard` on Wayland or `xclip` / `xsel` on X11).
 
 ```bash
-yay -S base-devel rust dbus sing-box wl-clipboard \
+yay -S base-devel rust dbus wl-clipboard \
   && git clone https://github.com/yarikov/kvn.git \
   && cd kvn
 ```
@@ -195,17 +211,13 @@ cd pkg/arch \
   && makepkg -si
 ```
 
-Alternatively, install only the binary from the repository root:
+For development, fetch the verified sing-box binary and run the configuration
+tests from the repository root. These tests need no TUN privileges.
 
 ```bash
-cargo build --release --locked \
-  && sudo install -Dm755 target/release/kvn /usr/local/bin/kvn \
-  && sudo setcap cap_net_admin,cap_net_raw+ep "$(command -v sing-box)"
+bash contrib/fetch-sing-box.sh "$PWD/target/sing-box"
+SING_BOX_PATH="$PWD/target/sing-box/sing-box" cargo test --locked
 ```
-
-The capabilities allow sing-box to use TUN without running kvn as root. The
-manual installation uses the automatic detached daemon. If you create a custom
-systemd user service, set its `ExecStart` to `/usr/local/bin/kvn --daemon`.
 
 ## Diagnostics
 

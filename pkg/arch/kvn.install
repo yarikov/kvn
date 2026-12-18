@@ -1,6 +1,9 @@
 configure_sing_box_capabilities() {
-    setcap cap_net_admin,cap_net_raw+ep /usr/bin/sing-box || \
-        echo "WARNING: setcap failed — run manually: sudo setcap cap_net_admin,cap_net_raw+ep /usr/bin/sing-box"
+    local core
+    if ! core=$(readlink -e /usr/lib/kvn/cores/sing-box) ||
+        ! setcap cap_net_admin,cap_net_raw+ep "$core"; then
+        echo "WARNING: could not configure the bundled sing-box capabilities. Run 'kvn doctor'."
+    fi
 }
 
 # TODO: drop once upgrades from kvn 0.35.x and older are no longer supported;
