@@ -9,7 +9,7 @@ const COMPAT_SUDOERS: &str = concat!(
     include_str!("../contrib/kvn-killswitch.sudoers"),
     include_str!("../contrib/kvn-killswitch-compat.sudoers"),
 );
-pub(crate) const POLKIT_RULE: &str = include_str!("../contrib/49-kvn-sbx.rules");
+pub(crate) const POLKIT_RULE: &str = include_str!("../contrib/49-kvn-sing-box.rules");
 
 pub(crate) const KILLSWITCH_HELPER_PATH: &str = "/usr/lib/kvn/killswitch-helper.sh";
 const KILLSWITCH_RULESET_PATH: &str = "/etc/kvn/killswitch.nft";
@@ -17,7 +17,7 @@ const KILLSWITCH_UNIT_PATH: &str = "/etc/systemd/system/kvn-killswitch.service";
 const KILLSWITCH_SUDOERS_PATH: &str = "/etc/sudoers.d/kvn-killswitch";
 const LEGACY_POLKIT_RULE_PATH: &str = "/etc/polkit-1/rules.d/49-kvn-tui.rules";
 const LEGACY_HELPER_PATH: &str = "/usr/lib/kvn-tui/killswitch-helper.sh";
-const POLKIT_RULE_PATH: &str = "/etc/polkit-1/rules.d/49-kvn-sbx.rules";
+const POLKIT_RULE_PATH: &str = "/etc/polkit-1/rules.d/49-kvn-sing-box.rules";
 const KILLSWITCH_SUDOERS_STAMP_PATH: &str = "/var/lib/kvn/integrations/killswitch-sudoers.sha256";
 const POLKIT_STAMP_PATH: &str = "/var/lib/kvn/integrations/polkit.sha256";
 
@@ -285,7 +285,7 @@ mod tests {
     fn payloads_grant_only_their_own_group() {
         for rules in [KILLSWITCH_SUDOERS, COMPAT_SUDOERS] {
             assert!(rules.contains("%kvn-killswitch ALL=(root) NOPASSWD:"));
-            assert!(!rules.contains("%kvn-sbx"));
+            assert!(!rules.contains("%kvn-sing-box"));
         }
         assert!(!POLKIT_RULE.contains("kvn-killswitch"));
         assert!(!KILLSWITCH_SUDOERS.contains("%network"));
@@ -299,7 +299,7 @@ mod tests {
         ] {
             assert!(POLKIT_RULE.contains(action));
         }
-        assert!(POLKIT_RULE.contains("subject.isInGroup(\"kvn-sbx\")"));
+        assert!(POLKIT_RULE.contains("subject.isInGroup(\"kvn-sing-box\")"));
         assert!(!POLKIT_RULE.contains("org.freedesktop.NetworkManager"));
         assert!(!POLKIT_RULE.contains("subject.isInGroup(\"network\")"));
     }

@@ -1,9 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-RULE_FILE="/etc/polkit-1/rules.d/49-kvn-sbx.rules"
+RULE_FILE="/etc/polkit-1/rules.d/49-kvn-sing-box.rules"
 KILLSWITCH_SUDOERS="/etc/sudoers.d/kvn-killswitch"
-GROUP_NAME="kvn-sbx"
+GROUP_NAME="kvn-sing-box"
 OLD_RULE=/etc/polkit-1/rules.d/49-kvn-tui.rules
 STAMP_FILE="/var/lib/kvn/integrations/polkit.sha256"
 
@@ -38,7 +38,7 @@ if [[ ! -e "$OLD_RULE" && ! -e "$RULE_FILE" && ! -e "$STAMP_FILE" ]]; then
     echo "kvn polkit rule is not installed."
     exit 0
 fi
-rm -f -- "$STAMP_FILE" /run/kvn-sbx-reboot-required
+rm -f -- "$STAMP_FILE" /run/kvn-sing-box-reboot-required
 rmdir /var/lib/kvn/integrations 2>/dev/null || true
 if [[ -e "$OLD_RULE" ]]; then
     if [[ ! -e "$RULE_FILE" ]] && grep -Fq 'isInGroup("network")' "$OLD_RULE"; then

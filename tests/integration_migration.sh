@@ -74,11 +74,11 @@ elif [[ "$scenario" == switch-only ]]; then
     rm etc/polkit-1/rules.d/49-kvn-tui.rules
 fi
 if [[ "$scenario" == conflict ]]; then
-    echo 'kvn-sbx:x:789:carol' > kvn-sbx.group
+    echo 'kvn-sing-box:x:789:carol' > kvn-sing-box.group
     if migrate; then exit 1; fi
-    grep -qx 'kvn-sbx:x:789:carol' kvn-sbx.group
+    grep -qx 'kvn-sing-box:x:789:carol' kvn-sing-box.group
     [[ -e kvn-tui.group && ! -e etc/sudoers.d/kvn-killswitch ]]
-    rm kvn-sbx.group
+    rm kvn-sing-box.group
 fi
 if [[ "$active" == 1 ]]; then touch "$old.active"; fi
 if [[ "$enabled" == 1 ]]; then touch "$old.enabled"; fi
@@ -87,9 +87,9 @@ if [[ "$scenario" == fail-* ]]; then
     if migrate; then exit 1; fi
     [[ -e "$old.active" && -e "etc/systemd/system/$old" ]]
     if [[ "$scenario" == fail-stop ]]; then
-        [[ -e "$new.active" && -e kvn-sbx.group ]]
+        [[ -e "$new.active" && -e kvn-sing-box.group ]]
     else
-        [[ ! -e run/kvn-sbx-reboot-required ]]
+        [[ ! -e run/kvn-sing-box-reboot-required ]]
         [[ ! -e "$new.active" && ! -e "$new.enabled" && -e kvn-tui.group ]]
         [[ -e etc/polkit-1/rules.d/49-kvn-tui.rules && -e etc/sudoers.d/kvn-tui-killswitch ]]
     fi
@@ -98,22 +98,22 @@ fi
 migrate
 [[ ! -e kvn-tui.group && ! -e etc/polkit-1/rules.d/49-kvn-tui.rules ]]
 if (( polkit && switch )); then
-    [[ -e run/kvn-sbx-reboot-required ]]
+    [[ -e run/kvn-sing-box-reboot-required ]]
 else
-    [[ ! -e run/kvn-sbx-reboot-required ]]
+    [[ ! -e run/kvn-sing-box-reboot-required ]]
 fi
 case "$scenario" in
     polkit-only)
         grep -qx 'other core' etc/polkit-1/rules.d/49-kvn-xray.rules
-        grep -qx 'kvn-sbx:x:456:alice' kvn-sbx.group
+        grep -qx 'kvn-sing-box:x:456:alice' kvn-sing-box.group
         [[ ! -e kvn-killswitch.group && ! -e etc/sudoers.d/kvn-killswitch ]]
         exit 0 ;;
     switch-only)
-        [[ ! -e kvn-sbx.group && ! -e etc/polkit-1/rules.d/49-kvn-sbx.rules ]]
+        [[ ! -e kvn-sing-box.group && ! -e etc/polkit-1/rules.d/49-kvn-sing-box.rules ]]
         grep -qx 'kvn-killswitch:x:456:alice' kvn-killswitch.group ;;
     *)
         grep -qx 'kvn-killswitch:x:456:alice' kvn-killswitch.group
-        grep -qx 'kvn-sbx:x:789:alice,bob' kvn-sbx.group ;;
+        grep -qx 'kvn-sing-box:x:789:alice,bob' kvn-sing-box.group ;;
 esac
 [[ ! -e "$old.active" && ! -e "$old.enabled" && ! -e "etc/systemd/system/$old" ]]
 [[ ! -e etc/kvn-tui/killswitch.nft && ! -e etc/sudoers.d/kvn-tui-killswitch ]]

@@ -82,17 +82,17 @@ require_group() {
 mode=${10}
 rename_to=
 if getent group kvn-tui >/dev/null; then
-    rename_to=kvn-sbx
+    rename_to=kvn-sing-box
     if (( MIGRATE_SWITCH )); then rename_to=kvn-killswitch; fi
     if getent group "$rename_to" >/dev/null; then
         echo "Both kvn-tui and $rename_to exist. Resolve the group conflict before refreshing." >&2
         exit 1
     fi
     if (( MIGRATE_POLKIT && MIGRATE_SWITCH )); then
-        copy_members kvn-tui kvn-sbx
+        copy_members kvn-tui kvn-sing-box
     fi
 else
-    if (( MIGRATE_POLKIT )); then require_group kvn-sbx; fi
+    if (( MIGRATE_POLKIT )); then require_group kvn-sing-box; fi
     if (( MIGRATE_SWITCH )); then require_group kvn-killswitch; fi
 fi
 
@@ -143,7 +143,7 @@ fi
 trap - EXIT
 
 if [[ "$rename_to" == kvn-killswitch ]] && (( MIGRATE_POLKIT )); then
-    touch /run/kvn-sbx-reboot-required || echo "Reboot before opening kvn to activate kvn-sbx." >&2
+    touch /run/kvn-sing-box-reboot-required || echo "Reboot before opening kvn to activate kvn-sing-box." >&2
 fi
 if (( MIGRATE_POLKIT )); then
     rm -f -- "$OLD_RULE"
@@ -168,6 +168,6 @@ if (( MIGRATE_SWITCH )); then
     systemctl daemon-reload
 fi
 
-if [[ -e /run/kvn-sbx-reboot-required && ${KVN_PACKAGE_REFRESH:-0} != 1 ]]; then
-    echo "Reboot before opening kvn to activate kvn-sbx and avoid repeated DNS password prompts."
+if [[ -e /run/kvn-sing-box-reboot-required && ${KVN_PACKAGE_REFRESH:-0} != 1 ]]; then
+    echo "Reboot before opening kvn to activate kvn-sing-box and avoid repeated DNS password prompts."
 fi

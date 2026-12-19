@@ -37,7 +37,7 @@ impl IntegrationGroups {
             }
         };
         Self {
-            polkit: membership("kvn-sbx"),
+            polkit: membership("kvn-sing-box"),
             kill_switch: membership("kvn-killswitch"),
         }
     }
@@ -57,13 +57,16 @@ mod tests {
 
     #[test]
     fn each_group_has_its_own_session_and_configured_membership() {
-        let groups = IntegrationGroups::from_lists("users kvn-sbx", Some("kvn-sbx kvn-killswitch"));
+        let groups = IntegrationGroups::from_lists(
+            "users kvn-sing-box",
+            Some("kvn-sing-box kvn-killswitch"),
+        );
         assert_eq!(groups.polkit, Some(Active));
         assert_eq!(groups.kill_switch, Some(PendingActivation));
-        let groups = IntegrationGroups::from_lists("kvn-killswitch", Some("kvn-sbx-old"));
+        let groups = IntegrationGroups::from_lists("kvn-killswitch", Some("kvn-sing-box-old"));
         assert_eq!(groups.polkit, Some(NotMember));
         assert_eq!(groups.kill_switch, Some(Active));
-        let groups = IntegrationGroups::from_lists("kvn-sbx kvn-killswitch-old", None);
+        let groups = IntegrationGroups::from_lists("kvn-sing-box kvn-killswitch-old", None);
         assert_eq!(groups.polkit, Some(Active));
         assert_eq!(groups.kill_switch, None);
     }

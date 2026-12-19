@@ -85,7 +85,7 @@ on it alone. After restarting kvn, you can remove the system package if no
 other application needs it. Packaged builds ignore `SING_BOX_PATH`.
 
 The package moves existing members of `kvn-tui` to a separate group for
-each installed integration. Polkit uses `kvn-sbx` for DNS management and the
+each installed integration. Polkit uses `kvn-sing-box` for DNS management and the
 kill switch uses `kvn-killswitch`. If both are installed, the kill switch keeps
 the old group ID. Reboot once to activate the new DNS group in your session.
 If only one integration is installed, it keeps the old group ID.

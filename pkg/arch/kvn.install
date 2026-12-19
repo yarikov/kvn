@@ -35,12 +35,12 @@ refresh_system_integrations() {
         echo "WARNING: could not update the kvn polkit or kill-switch files — run 'kvn doctor'"
         return 0
     fi
-    if [[ -e /run/kvn-sbx-reboot-required ]]; then
+    if [[ -e /run/kvn-sing-box-reboot-required ]]; then
         echo
         echo "======================================================================"
         print_action_required "reboot before opening kvn"
         echo "======================================================================"
-        echo "The new kvn-sbx group grants access to DNS settings. Opening kvn"
+        echo "The new kvn-sing-box group grants access to DNS settings. Opening kvn"
         echo "before rebooting can trigger repeated password prompts."
         echo "Restarting the daemon alone will not activate the new group."
         echo "======================================================================"

@@ -723,7 +723,7 @@ fn polkit_readiness_from(status: PolkitStatus) -> Result<()> {
             anyhow::bail!("polkit authorization could not be verified: {error}")
         }
         PolkitStatus::GroupPendingActivation => {
-            anyhow::bail!("reboot to activate the `kvn-sbx` group")
+            anyhow::bail!("reboot to activate the `kvn-sing-box` group")
         }
     }
 }
@@ -813,7 +813,7 @@ fn polkit_check(status: PolkitStatus, rule: StampState) -> Check {
         ),
         PolkitStatus::Denied { action } => Check::warning(
             format!("passwordless polkit authorization is missing for {action}"),
-            "Run `sudo kvn setup --polkit`, then reboot to activate the `kvn-sbx` group.",
+            "Run `sudo kvn setup --polkit`, then reboot to activate the `kvn-sing-box` group.",
         ),
         PolkitStatus::CheckFailed { action, error } => Check::warning(
             format!("polkit authorization for {action} could not be checked: {error}"),
@@ -829,8 +829,8 @@ fn polkit_outdated_check() -> Check {
 
 fn polkit_group_pending_check() -> Check {
     Check::warning(
-        "polkit rule is installed but the current session does not include the `kvn-sbx` group",
-        "Reboot to activate the `kvn-sbx` group.",
+        "polkit rule is installed but the current session does not include the `kvn-sing-box` group",
+        "Reboot to activate the `kvn-sing-box` group.",
     )
 }
 
@@ -1491,7 +1491,9 @@ mod tests {
         assert_eq!(check.level, Level::Warning);
         assert_eq!(
             check.remedy.as_deref(),
-            Some("Run `sudo kvn setup --polkit`, then reboot to activate the `kvn-sbx` group.")
+            Some(
+                "Run `sudo kvn setup --polkit`, then reboot to activate the `kvn-sing-box` group."
+            )
         );
         executable(dir.path(), "pkcheck", "echo unavailable >&2; exit 127");
         assert_eq!(check_polkit().level, Level::Warning);
@@ -1587,7 +1589,7 @@ mod tests {
         assert!(check.message.contains("current session"));
         assert_eq!(
             check.remedy.as_deref(),
-            Some("Reboot to activate the `kvn-sbx` group.")
+            Some("Reboot to activate the `kvn-sing-box` group.")
         );
     }
 
@@ -1713,7 +1715,7 @@ mod tests {
             r#"case "$*" in
                 -Gn) echo kvn-killswitch ;;
                 -un) echo alice ;;
-                "-Gn alice") echo kvn-killswitch kvn-sbx ;;
+                "-Gn alice") echo kvn-killswitch kvn-sing-box ;;
             esac"#,
         );
         assert_eq!(block(), Some(AutoConnectBlock::PendingReboot));

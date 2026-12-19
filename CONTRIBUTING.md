@@ -172,7 +172,7 @@ To prepare an update manually, follow these steps.
    in kvn. Package builds enable `--features bundled-core` to ignore
    `SING_BOX_PATH`.
 3. Run the [configuration tests](README.md#build-from-source) and submit a PR.
-   When `cores.toml` or `contrib/49-kvn-sbx.rules` changes, CI checks the
+   When `cores.toml` or `contrib/49-kvn-sing-box.rules` changes, CI checks the
    archive hashes, tests generated configurations and builds kvn on x86_64
    and aarch64. On each architecture it installs the AUR package in an
    isolated Arch system. It checks that an unprivileged user can change

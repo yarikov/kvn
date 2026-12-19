@@ -159,7 +159,7 @@ is a required failure and reports both expected and installed versions. The
 capability check runs only after the version matches.
 
 For [polkit DNS setup](system-integration.md#polkit-setup), the readiness
-check uses the current rule's stamp and active `kvn-sbx` membership for
+check uses the current rule's stamp and active `kvn-sing-box` membership for
 `kvn*` interfaces. It checks system-wide cache flushing separately when
 polkit lists that action.
 
@@ -286,7 +286,7 @@ grants the `network` group, is left alone: rerun `sudo kvn setup --polkit` to
 replace it. A missing integration stays uninstalled.
 
 During the [system integration migration](system-integration.md#upgrading-from-kvn-tui),
-`refresh` moves the members of `kvn-tui` to `kvn-sbx` for polkit and
+`refresh` moves the members of `kvn-tui` to `kvn-sing-box` for polkit and
 `kvn-killswitch` for the kill switch. Selecting either legacy integration
 migrates both if they share the group. A migration failure stops the command so you can correct the
 reported problem and retry. After migration, each integration refreshes
