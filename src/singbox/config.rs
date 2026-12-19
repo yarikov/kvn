@@ -170,7 +170,6 @@ fn build_config(
                 "mtu": 1420,
                 "auto_route": true,
                 "strict_route": true,
-                "endpoint_independent_nat": true,
                 "stack": "gvisor"
             }
         ],
