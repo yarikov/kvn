@@ -33,7 +33,7 @@ jobs:
             base=$(git describe --tags --first-parent --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
           fi
           changed=true
-          if [[ -n $base ]] && git diff --quiet "$base" HEAD -- cores.toml contrib/49-kvn-sbx.rules; then
+          if [[ -n $base ]] && git diff --quiet "$base" HEAD -- cores.toml contrib/49-kvn-sing-box.rules; then
             changed=false
           fi
           echo "sing-box manifest or DNS rule changed since ${base:-unknown}: $changed"

@@ -335,7 +335,7 @@ fn cancel_startup_auto_connect(model: &mut Model, block: AutoConnectBlock) {
     }
     let message = match block {
         AutoConnectBlock::PendingReboot => {
-            "Auto-connect paused: reboot to activate the `kvn-sbx` group"
+            "Auto-connect paused: reboot to activate the `kvn-sing-box` group"
         }
         AutoConnectBlock::Denied => {
             "Auto-connect disabled: passwordless polkit is not set up; run `sudo kvn setup --polkit`"

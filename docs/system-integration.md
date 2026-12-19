@@ -63,15 +63,15 @@ shell are rejected. Polkit and the kill switch may be handled together with
 
 The command:
 
-- creates the dedicated system group `kvn-sbx` and adds the invoking user if
+- creates the dedicated system group `kvn-sing-box` and adds the invoking user if
   necessary;
-- writes `/etc/polkit-1/rules.d/49-kvn-sbx.rules` with mode `0644`;
+- writes `/etc/polkit-1/rules.d/49-kvn-sing-box.rules` with mode `0644`;
 - records the rule's SHA-256 in `/var/lib/kvn/integrations/polkit.sha256`
   (mode `0644`), because the polkit rules directory is not readable by
   regular users;
 - leaves polkit to reload the changed rule automatically.
 
-The rule grants every member of `kvn-sbx` passwordless access to the following
+The rule grants every member of `kvn-sing-box` passwordless access to the following
 actions only on interfaces whose names start with `kvn` (by default `kvn0`).
 If systemd-resolved supplies no interface name, the rule grants no access
 to these actions.
@@ -95,8 +95,8 @@ when polkit lists the action. For older or unrecorded rules they still
 check each action without an interface name.
 
 No NetworkManager actions are granted. This authorization is group-wide and is
-not restricted to the kvn process. After being added to `kvn-sbx`, reboot
-to activate the `kvn-sbx` group.
+not restricted to the kvn process. After being added to `kvn-sing-box`, reboot
+to activate the `kvn-sing-box` group.
 
 To remove the rule:
 
@@ -104,13 +104,13 @@ To remove the rule:
 sudo kvn clean --polkit
 ```
 
-Cleanup removes `kvn-sbx` and its membership records. The kill switch keeps
+Cleanup removes `kvn-sing-box` and its membership records. The kill switch keeps
 its own group and permissions. If the daemon is running, it turns off
 auto-connect immediately. Otherwise it does so on its next start.
 
 If polkit denies access to DNS at startup, the daemon turns off auto-connect
 before connecting. If the current rule is installed and the session is only
-waiting for `kvn-sbx` membership to take effect, the daemon skips that
+waiting for `kvn-sing-box` membership to take effect, the daemon skips that
 connection attempt and keeps auto-connect enabled for the next boot.
 
 ## Kill switch setup
@@ -170,7 +170,7 @@ sudo kvn clean --killswitch
 
 If the active unit cannot be stopped, cleanup aborts before removing its files.
 Cleanup removes `kvn-killswitch` and its membership records. The polkit rule
-and `kvn-sbx` remain intact. If the daemon is running, it turns off the kill
+and `kvn-sing-box` remain intact. If the daemon is running, it turns off the kill
 switch in kvn settings immediately. Otherwise it does so on its next start.
 
 ## Upgrading from kvn-tui
@@ -183,13 +183,13 @@ is needed. See [the upgrade guide](upgrading.md#v0400) for user data migration.
 
 The package runs `kvn refresh` to migrate installed integrations. When only
 one integration uses `kvn-tui`, kvn renames the group and keeps its members
-and numeric ID. Polkit uses `kvn-sbx` and the kill switch uses `kvn-killswitch`.
+and numeric ID. Polkit uses `kvn-sing-box` and the kill switch uses `kvn-killswitch`.
 
 The sing-box DNS rule moves directly from `49-kvn-tui.rules` to
-`49-kvn-sbx.rules`. kvn installs the new rule before removing the old one.
+`49-kvn-sing-box.rules`. kvn installs the new rule before removing the old one.
 
 When both use `kvn-tui`, kvn keeps the old ID for `kvn-killswitch` so running
-processes retain access to the helper. It copies the members to `kvn-sbx`
+processes retain access to the helper. It copies the members to `kvn-sing-box`
 once. The old name disappears when kvn renames the group. Subsequent
 refreshes leave the two membership lists independent.
 
@@ -197,7 +197,7 @@ refreshes leave the two membership lists independent.
 restart the old daemon and reconnect immediately. Until the new DNS group
 is active, polkit may prompt for a password several times. Restarting the
 daemon alone keeps the group list of the existing systemd user manager.
-During the split, kvn creates `/run/kvn-sbx-reboot-required` so a switch from
+During the split, kvn creates `/run/kvn-sing-box-reboot-required` so a switch from
 `kvn-tui-bin` to `kvn-bin` in the same boot repeats the warning. A reboot or
 `sudo kvn clean --polkit` clears the marker.
 
@@ -244,7 +244,7 @@ and differ from the new release, records their stamps, and reloads an active
 kill switch. These files belong to kvn, so changes made to them by hand are
 overwritten, and a kill switch with any of its files present gets all of them
 back; remove an integration with `kvn clean` instead. A polkit rule from before
-kvn 0.28 grants the `network` group rather than `kvn-sbx`, so replacing it
+kvn 0.28 grants the `network` group rather than `kvn-sing-box`, so replacing it
 would take the access away; the upgrade leaves it alone, and `kvn doctor` keeps
 suggesting `sudo kvn setup --polkit`. Integrations that are not installed stay
 that way. After migration, refresh leaves group membership unchanged. The Omarchy integration lives

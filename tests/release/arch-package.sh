@@ -51,7 +51,7 @@ ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 SUDO_USER=$user kvn setup --polkit
 loginctl enable-linger "$user"
 systemctl restart "user@$uid.service"
-as_user systemd-run --user --pipe --wait --quiet id -Gn | grep -w kvn-sbx
+as_user systemd-run --user --pipe --wait --quiet id -Gn | grep -w kvn-sing-box
 
 install -d -o "$user" -g "$user" "$kvn_home/.config/kvn"
 cat > "$kvn_home/.config/kvn/profiles.json" <<EOF
@@ -171,11 +171,11 @@ chmod 755 /run/kvn-check/resolvectl
 as_user systemctl --user set-environment PATH=/run/kvn-check:/usr/bin SING_BOX_PATH=/does-not-exist
 as_user systemctl --user start kvn.service
 initial_pid=$(await_connection Connected | jq -er .singbox_pid)
-group_id=$(getent group kvn-sbx | cut -d: -f3)
+group_id=$(getent group kvn-sing-box | cut -d: -f3)
 grep '^Groups:' "/proc/$initial_pid/status" | grep -w "$group_id"
 await_tunnel_dns
 
-rule=/etc/polkit-1/rules.d/49-kvn-sbx.rules
+rule=/etc/polkit-1/rules.d/49-kvn-sing-box.rules
 cp "$rule" expected.rules
 sed -i 's/resolve1.flush-caches/resolve1.missing-action/' "$rule"
 pacman -U --noconfirm "$package"

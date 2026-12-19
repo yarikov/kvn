@@ -339,7 +339,7 @@ Neither the daemon nor the TUI runs as root.
   package, which is enough to create the TUN interface.
 - **DNS**: sing-box sets the tunnel's DNS through systemd-resolved. The
   optional polkit rule (`sudo kvn setup --polkit`) allows members of the
-  `kvn-sbx` group to run `set-dns-servers`, `set-domains`,
+  `kvn-sing-box` group to run `set-dns-servers`, `set-domains`,
   `set-default-route`, `set-dns-over-tls` and `revert` without a password
   only on interfaces named `kvn*`. The group can also run `flush-caches`
   system-wide.

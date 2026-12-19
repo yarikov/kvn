@@ -1,6 +1,6 @@
 // kvn: allow unattended sing-box DNS setup for explicitly enrolled users.
 polkit.addRule(function(action, subject) {
-    if (!subject.isInGroup("kvn-sbx")) {
+    if (!subject.isInGroup("kvn-sing-box")) {
         return;
     }
     if (action.id == "org.freedesktop.resolve1.flush-caches") {

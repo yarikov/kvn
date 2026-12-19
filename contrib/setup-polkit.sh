@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-RULE_FILE="/etc/polkit-1/rules.d/49-kvn-sbx.rules"
-GROUP_NAME="kvn-sbx"
+RULE_FILE="/etc/polkit-1/rules.d/49-kvn-sing-box.rules"
+GROUP_NAME="kvn-sing-box"
 STAMP_DIR="/var/lib/kvn/integrations"
 STAMP_FILE="$STAMP_DIR/polkit.sha256"
 RULE_SOURCE="${1:?missing embedded polkit rule source}"
@@ -64,5 +64,5 @@ fi
 echo "$RULE_MESSAGE"
 if [[ "$ADDED_TO_GROUP" == "1" ]]; then
     echo "User '$USER_NAME' was added to '$GROUP_NAME'."
-    echo "Reboot to activate the kvn-sbx group."
+    echo "Reboot to activate the kvn-sing-box group."
 fi

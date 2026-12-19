@@ -1732,7 +1732,7 @@ esac
         assert!(polkit.contains("groupdel \"$GROUP_NAME\""));
 
         let killswitch = include_str!("../contrib/clean-killswitch.sh");
-        assert!(killswitch.contains("/etc/polkit-1/rules.d/49-kvn-sbx.rules"));
+        assert!(killswitch.contains("/etc/polkit-1/rules.d/49-kvn-sing-box.rules"));
         assert!(killswitch.contains("groupdel \"$GROUP_NAME\""));
     }
 

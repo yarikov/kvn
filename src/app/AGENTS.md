@@ -88,7 +88,7 @@ This guide extends the root [`AGENTS.md`](../../AGENTS.md), whose rules apply he
   `IpcCommand::CheckOnboarding`, which `update/onboarding.rs::resume` answers.
 - **The protection cards follow their setup state.** `Shift+A` and `Shift+K` are
   available after setup and activation of the corresponding group. Auto-connect
-  uses `kvn-sbx` for polkit and the kill switch uses `kvn-killswitch`.
+  uses `kvn-sing-box` for polkit and the kill switch uses `kvn-killswitch`.
   Each card reads its own `SetupState` and session flag from `IntegrationSetup`
   (`polkit_group_active` or `kill_switch_group_active`). A missing setup shows
   the copyable command and asks for a reboot only if that group is inactive.
@@ -231,7 +231,7 @@ This guide extends the root [`AGENTS.md`](../../AGENTS.md), whose rules apply he
 - `settings.auto_connect` (persisted in `settings.json`) controls whether the app reconnects to the last used profile on startup.
 - `settings.last_connected_profile` stores the UUID of the most recently connected profile. It is persisted in `profiles.json`, not `settings.json`, because it names a profile; in memory and in the IPC snapshot it stays in `settings`. It is updated in `update/connection.rs` on `Msg::Connected` and saved via `Effect::PersistConfirmedProfiles`.
 - `Model::new()` calls `resolve_startup_state()` to check `auto_connect` + `last_connected_profile`. If both are set and the profile exists, the model starts in `ConnectionState::Connecting` with that profile pre-selected, and sets the `Connection` status `Auto-connecting to {name}…`; it is set before any TUI attaches, so no toast shows it.
-- The user can toggle `auto_connect` at runtime with the `Shift+A` keybinding, the Connection settings overlay, or IPC `SetAutoConnect`. Disabling saves immediately. Enabling first emits `Effect::CheckAutoConnectPolkit` (with `Model::auto_connect_pending` set): the daemon runs `doctor::polkit_readiness()` and replies with `Msg::AutoConnectPolkitChecked`. The flag is flipped and saved only when passwordless polkit is set up and the `kvn-sbx` group is active in the daemon's session; otherwise auto-connect stays off and the reason is shown as an error toast and written to the app log.
+- The user can toggle `auto_connect` at runtime with the `Shift+A` keybinding, the Connection settings overlay, or IPC `SetAutoConnect`. Disabling saves immediately. Enabling first emits `Effect::CheckAutoConnectPolkit` (with `Model::auto_connect_pending` set): the daemon runs `doctor::polkit_readiness()` and replies with `Msg::AutoConnectPolkitChecked`. The flag is flipped and saved only when passwordless polkit is set up and the `kvn-sing-box` group is active in the daemon's session; otherwise auto-connect stays off and the reason is shown as an error toast and written to the app log.
 - `sudo kvn clean --polkit` / `--killswitch` connect to the invoking user's daemon (`/run/user/$SUDO_UID/kvn/daemon.sock`, falling back to `/run/user/$SUDO_UID/kvn-tui.sock`) and send `SetAutoConnect`/`SetKillSwitch { enabled: false }`, so the daemon saves the config as the user. If the daemon is not running, startup reconciliation handles it: `reconcile_kill_switch_state` for the kill switch, and `reconcile_auto_connect_state` turns auto-connect off (before the first tick connects) when `doctor::auto_connect_block` returns `Denied`. For `PendingReboot`, cancel only the startup attempt and keep the saved preference.
 
 ## Kill Switch and Background Work

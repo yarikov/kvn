@@ -6,7 +6,7 @@ pgrep() { return 0; }
 kvn() {
     [[ "$*" == "refresh --killswitch --polkit --if-outdated" && "$KVN_PACKAGE_REFRESH" == 1 ]] || return 1
     case "$refresh" in
-        migrate) touch run/kvn-sbx-reboot-required ;;
+        migrate) touch run/kvn-sing-box-reboot-required ;;
         fail) return 1 ;;
         current) ;;
     esac
@@ -26,14 +26,14 @@ for hook in post_install post_upgrade; do
     refresh=current
     notice=$(post_install)
     [[ "$notice" == *"repeated password prompts"* && "$notice" != *"systemctl --user restart"* ]]
-    rm run/kvn-sbx-reboot-required
+    rm run/kvn-sing-box-reboot-required
 done
 
 touch usr/share/licenses/kvn-tui-bin/LICENSE
 refresh=migrate
 notice=$(post_upgrade)
 [[ "$notice" == *"yay -S kvn-bin"*"ACTION REQUIRED: reboot before opening kvn"* ]]
-rm run/kvn-sbx-reboot-required
+rm run/kvn-sing-box-reboot-required
 refresh=current
 notice=$(post_upgrade)
 [[ "$notice" == *"systemctl --user restart kvn.service"* && "$notice" != *"reboot before opening"* ]]
