@@ -5,18 +5,18 @@ expression: "crate::test_helpers::snapshot_styles(&model,\ncrate::ui::layout::MI
 ┌ Traffic  ┌─────────────────────────────────────────────┐ ──────────┐
 │ ↑ 0.0 KB │             Settings › Routing              │ connectio │
 └───────── │                                             │ ──────────┘
-┌ Profiles │            Mode ‹ Bypass RU ›               │ ──────────┐
-│ No sourc │                                             │ L from    │
-│clipboard │              Rules (top wins)               │           │
-│          │ ip        private              ‹ direct ›   │           │
-│          │ rule_set  geosite-category-ru  ‹ block ›    │           │
-│          │ rule_set  geoip-ru             ‹ disabled › │           │
-│          │ final                            proxy      │           │
+┌ Profiles │   Mode      ‹ Bypass RU ›                   ┃ ──────────┐
+│ No sourc │                                             ┃ L from    │
+│clipboard │                     DNS                     ┃           │
+│          │   Proxy     ‹ Cloudflare DoH ›              ┃           │
+│          │   Bootstrap ‹ Cloudflare DoH ›              ┃           │
+│          │   Fake-IP   ‹ off ›                         │           │
+│          │                                             │           │
+│          │              Rules (top wins)               │           │
 │          │                                             │           │
 │          │        󰌑 apply · q/󱊷 close · ⌫ back         │           │
-│          └─────────────────────────────────────────────┘           │
-└────────────────────────────────────────────────────────────────────┘
- DISCONNECTED                          DoH  Bypass RU    (off) never 
+└───────── └─────────────────────────────────────────────┘ ──────────┘
+ DISCONNECTED                               Bypass RU    (off) never 
 [70x15]
 --- styles ---
 abbbbbbbbbcdddddddddddddddddddddddddddddddddddddddddddddddcaaaaaaaaaaa
@@ -24,16 +24,16 @@ aceebbbbbbcdbbbbbbbbbbbbbddddddddddddddddddbbbbbbbbbbbbbbdcbbbbbbbbbca
 aaaaaaaaaacdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcaaaaaaaaaaa
 fbbbbbbbbbcdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcfffffffffff
 fbbbbbbbbbcdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcbbbbbbccccf
-fbbbbbbbbbcdbbbbbbbbbbbbbbddddddddddddddddbbbbbbbbbbbbbbbdcccccccccccf
+fbbbbbbbbbcdbbbbbbbbbbbbbbbbbbbbbdddbbbbbbbbbbbbbbbbbbbbbdcccccccccccf
 fccccccccccdgggggggggggggggggggggggggggggggggggggggggggggdcccccccccccf
 fccccccccccdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccccccccccf
-fccccccccccdfffffffffffffffffffffffffffffffffffffffffffffdcccccccccccf
 fccccccccccdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccccccccccf
 fccccccccccdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccccccccccf
+fccccccccccdbbbbbbbbbbbbbbddddddddddddddddbbbbbbbbbbbbbbbdcccccccccccf
 fccccccccccdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccccccccccf
-fccccccccccdddddddddddddddddddddddddddddddddddddddddddddddcccccccccccf
-ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-hhhhhhhhhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiijjjiijjjjjjjjjiikkkkkkkkkkkkkkk
+fccccccccccdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccccccccccf
+ffffffffffcdddddddddddddddddddddddddddddddddddddddddddddddcfffffffffff
+hhhhhhhhhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiijjjjjjjjjiikkkkkkkkkkkkkkk
 a fg=Magenta bg=Black
 b fg=Gray bg=Black
 c fg=Reset bg=Black

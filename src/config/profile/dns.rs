@@ -28,14 +28,31 @@ pub enum DnsPreset {
     GoogleDot,
     Quad9Doh,
     SystemLocal,
+    YandexDoh,
+    AliDnsDoh,
+    GoogleDoh,
+    AdguardDoh,
+    TencentDoh,
 }
 
 impl DnsPreset {
-    pub const ALL: [Self; 4] = [
+    const ORIGINAL: [Self; 4] = [
         Self::CloudflareDoh,
         Self::GoogleDot,
         Self::Quad9Doh,
         Self::SystemLocal,
+    ];
+
+    pub const ALL: [Self; 9] = [
+        Self::CloudflareDoh,
+        Self::GoogleDot,
+        Self::Quad9Doh,
+        Self::SystemLocal,
+        Self::YandexDoh,
+        Self::AliDnsDoh,
+        Self::GoogleDoh,
+        Self::AdguardDoh,
+        Self::TencentDoh,
     ];
 
     pub fn name(self) -> &'static str {
@@ -44,11 +61,40 @@ impl DnsPreset {
             Self::GoogleDot => "google_dot",
             Self::Quad9Doh => "quad9_doh",
             Self::SystemLocal => "system_local",
+            Self::YandexDoh => "yandex_doh",
+            Self::AliDnsDoh => "alidns_doh",
+            Self::AdguardDoh => "adguard_doh",
+            Self::TencentDoh => "tencent_doh",
+            Self::GoogleDoh => "google_doh",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|preset| preset.name() == name)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CloudflareDoh => "Cloudflare DoH",
+            Self::Quad9Doh => "Quad9 DoH",
+            Self::GoogleDot => "Google DoT",
+            Self::SystemLocal => "System local",
+            Self::YandexDoh => "Yandex DoH",
+            Self::AliDnsDoh => "AliDNS DoH",
+            Self::GoogleDoh => "Google DoH",
+            Self::AdguardDoh => "AdGuard DoH (filtered)",
+            Self::TencentDoh => "Tencent DNSPod DoH",
+        }
+    }
+
+    pub fn https_host(self) -> Option<&'static str> {
+        match self {
+            Self::YandexDoh => Some("common.dot.dns.yandex.net"),
+            Self::AliDnsDoh => Some("dns.alidns.com"),
+            Self::GoogleDoh => Some("dns.google"),
+            Self::AdguardDoh => Some("dns.adguard-dns.com"),
+            _ => None,
+        }
     }
 
     fn matches(self, servers: &[DnsServer], final_server: &str) -> bool {
@@ -71,6 +117,7 @@ impl DnsPreset {
                 vec![
                     local,
                     DnsServer::Https {
+                        domain_resolver: None,
                         tag: "remote".to_string(),
                         server: "1.1.1.1".to_string(),
                         server_port: None,
@@ -83,6 +130,7 @@ impl DnsPreset {
                 vec![
                     local,
                     DnsServer::Tls {
+                        domain_resolver: None,
                         tag: "remote".to_string(),
                         server: "8.8.8.8".to_string(),
                         server_port: Some(853),
@@ -94,6 +142,7 @@ impl DnsPreset {
                 vec![
                     local,
                     DnsServer::Https {
+                        domain_resolver: None,
                         tag: "remote".to_string(),
                         server: "9.9.9.9".to_string(),
                         server_port: None,
@@ -103,6 +152,26 @@ impl DnsPreset {
                 "remote",
             ),
             Self::SystemLocal => (vec![local], "local"),
+            provider => {
+                let address = match provider {
+                    Self::YandexDoh => "77.88.8.8",
+                    Self::AliDnsDoh => "223.5.5.5",
+                    Self::GoogleDoh => "8.8.8.8",
+                    Self::AdguardDoh => "94.140.14.14",
+                    Self::TencentDoh => "doh.pub",
+                    _ => unreachable!(),
+                };
+                (
+                    vec![DnsServer::Https {
+                        domain_resolver: None,
+                        tag: "remote".into(),
+                        server: address.into(),
+                        server_port: None,
+                        path: default_doh_path(),
+                    }],
+                    "remote",
+                )
+            }
         }
     }
 }
@@ -119,24 +188,36 @@ pub enum DnsServer {
         server: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_port: Option<u16>,
+        /// Tag in this preset that resolves the server hostname.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain_resolver: Option<String>,
     },
     Tcp {
         tag: String,
         server: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_port: Option<u16>,
+        /// Tag in this preset that resolves the server hostname.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain_resolver: Option<String>,
     },
     Tls {
         tag: String,
         server: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_port: Option<u16>,
+        /// Tag in this preset that resolves the server hostname.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain_resolver: Option<String>,
     },
     Https {
         tag: String,
         server: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_port: Option<u16>,
+        /// Tag in this preset that resolves the server hostname.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain_resolver: Option<String>,
         #[serde(default = "default_doh_path")]
         path: String,
     },
@@ -145,6 +226,9 @@ pub enum DnsServer {
         server: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server_port: Option<u16>,
+        /// Tag in this preset that resolves the server hostname.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        domain_resolver: Option<String>,
     },
 }
 
@@ -160,7 +244,7 @@ impl DnsServer {
         }
     }
 
-    fn tag_mut(&mut self) -> &mut String {
+    pub(crate) fn tag_mut(&mut self) -> &mut String {
         match self {
             DnsServer::Local { tag }
             | DnsServer::Udp { tag, .. }
@@ -168,6 +252,48 @@ impl DnsServer {
             | DnsServer::Tls { tag, .. }
             | DnsServer::Https { tag, .. }
             | DnsServer::Quic { tag, .. } => tag,
+        }
+    }
+
+    pub fn resolver(&self) -> Option<&str> {
+        match self {
+            Self::Local { .. } => None,
+            Self::Udp {
+                domain_resolver, ..
+            }
+            | Self::Tcp {
+                domain_resolver, ..
+            }
+            | Self::Tls {
+                domain_resolver, ..
+            }
+            | Self::Https {
+                domain_resolver, ..
+            }
+            | Self::Quic {
+                domain_resolver, ..
+            } => domain_resolver.as_deref(),
+        }
+    }
+
+    fn set_resolver(&mut self, tag: String) {
+        match self {
+            Self::Local { .. } => {}
+            Self::Udp {
+                domain_resolver, ..
+            }
+            | Self::Tcp {
+                domain_resolver, ..
+            }
+            | Self::Tls {
+                domain_resolver, ..
+            }
+            | Self::Https {
+                domain_resolver, ..
+            }
+            | Self::Quic {
+                domain_resolver, ..
+            } => *domain_resolver = Some(tag),
         }
     }
 
@@ -265,7 +391,7 @@ impl Default for FakeIpRanges {
 }
 
 impl FakeIpRanges {
-    fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         *self == Self::default()
     }
 }
@@ -332,6 +458,7 @@ pub(super) enum LegacyFakeIpServer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveDns {
+    pub https_host: Option<&'static str>,
     pub servers: Vec<DnsServer>,
     pub rules: Vec<DnsRule>,
     pub final_server: String,
@@ -346,8 +473,58 @@ pub struct FakeIpServer {
 }
 
 impl ActiveDns {
-    pub fn local_server_tag(&self) -> Option<&str> {
-        local_server_tag(&self.servers)
+    pub fn resolve(
+        name: &str,
+        presets: &[CustomDnsPreset],
+        fakeip_enabled: bool,
+        ranges: &FakeIpRanges,
+    ) -> Option<Self> {
+        let (servers, rules, final_server) = match DnsPreset::from_name(name) {
+            Some(preset) => {
+                let (servers, final_server) = preset.canonical();
+                (servers, Vec::new(), final_server.to_string())
+            }
+            None => {
+                let preset = presets.iter().find(|p| p.name == name)?;
+                (
+                    preset.servers.clone(),
+                    preset.rules.clone(),
+                    preset.final_server.clone(),
+                )
+            }
+        };
+        let rules_use_fakeip = rules.iter().any(|rule| rule.server == FAKEIP_SERVER_TAG);
+        let fakeip = (fakeip_enabled || rules_use_fakeip).then(|| FakeIpServer {
+            tag: FAKEIP_SERVER_TAG.to_string(),
+            ranges: ranges.clone(),
+        });
+        Some(ActiveDns {
+            https_host: DnsPreset::from_name(name).and_then(DnsPreset::https_host),
+            servers,
+            rules,
+            final_server,
+            fakeip,
+            fakeip_catch_all: fakeip_enabled,
+        })
+    }
+
+    pub fn bootstrap(mut self) -> Self {
+        self.rules.clear();
+        self.fakeip = None;
+        self.fakeip_catch_all = false;
+        let mut chain = Vec::new();
+        let mut next = Some(self.final_server.clone());
+        while let Some(tag) = next {
+            let Some(index) = self.servers.iter().position(|s| s.tag() == tag) else {
+                break;
+            };
+            let server = self.servers.swap_remove(index);
+            next = server.resolver().map(str::to_owned);
+            chain.push(server);
+        }
+        chain.reverse();
+        self.servers = chain;
+        self
     }
 
     pub fn final_server_entry(&self) -> Option<&DnsServer> {
@@ -356,11 +533,20 @@ impl ActiveDns {
             .find(|server| server.tag() == self.final_server)
     }
 
-    pub fn unused_tag(&self, base: &str) -> String {
-        unused_name(base, |tag| {
-            self.servers.iter().any(|server| server.tag() == tag)
-                || self.fakeip.as_ref().is_some_and(|fakeip| fakeip.tag == tag)
-        })
+    pub(crate) fn scope(&mut self, role: &str) {
+        let scoped = |tag: &str| format!("{role}-{tag}");
+        for server in &mut self.servers {
+            *server.tag_mut() = scoped(server.tag());
+            if let Some(resolver) = server.resolver() {
+                server.set_resolver(scoped(resolver));
+            }
+        }
+        for rule in &mut self.rules {
+            if rule.server != FAKEIP_SERVER_TAG {
+                rule.server = scoped(&rule.server);
+            }
+        }
+        self.final_server = scoped(&self.final_server);
     }
 }
 
@@ -381,45 +567,38 @@ fn default_current_preset() -> String {
 }
 
 impl DnsConfig {
-    pub fn active(&self) -> Option<ActiveDns> {
-        let (servers, rules, final_server) = match DnsPreset::from_name(&self.current_preset) {
-            Some(preset) => {
-                let (servers, final_server) = preset.canonical();
-                (servers, Vec::new(), final_server.to_string())
+    pub(crate) fn prepare_for_routing(&mut self) {
+        for preset in &mut self.custom_presets {
+            if let Some(local) = local_server_tag(&preset.servers).map(str::to_owned) {
+                for server in &mut preset.servers {
+                    if server.hostname().is_some() && server.resolver().is_none() {
+                        server.set_resolver(local.clone());
+                    }
+                }
             }
-            None => {
-                let preset = self.custom_preset(&self.current_preset)?;
-                (
-                    preset.servers.clone(),
-                    preset.rules.clone(),
-                    preset.final_server.clone(),
-                )
+        }
+        for i in 0..self.custom_presets.len() {
+            let name = &self.custom_presets[i].name;
+            if DnsPreset::from_name(name)
+                .is_some_and(|preset| !DnsPreset::ORIGINAL.contains(&preset))
+            {
+                let replacement = unused_name(name, |s| self.has_preset(s));
+                if &self.current_preset == name {
+                    self.current_preset = replacement.clone();
+                }
+                self.custom_presets[i].name = replacement;
             }
-        };
-        let rules_use_fakeip = rules.iter().any(|rule| rule.server == FAKEIP_SERVER_TAG);
-        let fakeip = (self.fakeip_enabled || rules_use_fakeip).then(|| FakeIpServer {
-            tag: FAKEIP_SERVER_TAG.to_string(),
-            ranges: self.fakeip_ranges.clone(),
-        });
-        Some(ActiveDns {
-            servers,
-            rules,
-            final_server,
-            fakeip,
-            fakeip_catch_all: self.fakeip_enabled,
-        })
+        }
     }
 
-    pub fn preset_names(&self) -> Vec<&str> {
-        let custom = self
-            .custom_presets
-            .iter()
-            .map(|preset| preset.name.as_str());
-        DnsPreset::ALL
-            .into_iter()
-            .map(|preset| -> &str { preset.name() })
-            .chain(custom)
-            .collect()
+    #[cfg(test)]
+    pub fn active(&self) -> Option<ActiveDns> {
+        ActiveDns::resolve(
+            &self.current_preset,
+            &self.custom_presets,
+            self.fakeip_enabled,
+            &self.fakeip_ranges,
+        )
     }
 
     pub fn custom_preset(&self, name: &str) -> Option<&CustomDnsPreset> {
@@ -457,33 +636,7 @@ impl DnsConfig {
                 ),
             ));
         }
-        let mut names = HashSet::new();
-        for (idx, preset) in self.custom_presets.iter().enumerate() {
-            let pointer = format!("/custom_presets/{idx}");
-            let name = preset.name.as_str();
-            if name.trim().is_empty() {
-                diagnostics.push(ConfigDiagnostic::new(
-                    format!("{pointer}/name"),
-                    "dns.custom_presets: preset name must not be empty",
-                ));
-            } else if DnsPreset::from_name(name).is_some() {
-                diagnostics.push(ConfigDiagnostic::new(
-                    format!("{pointer}/name"),
-                    format!("dns.custom_presets: {name:?} is the name of a built-in preset"),
-                ));
-            } else if !names.insert(name) {
-                diagnostics.push(ConfigDiagnostic::new(
-                    format!("{pointer}/name"),
-                    format!("dns.custom_presets: duplicate preset name {name:?}"),
-                ));
-            }
-            let label = format!("dns.custom_presets[{idx}]");
-            diagnostics.extend(
-                server_set_diagnostics(&preset.servers, &preset.rules, &preset.final_server)
-                    .into_iter()
-                    .map(|diagnostic| diagnostic.within(&pointer).labelled(&label)),
-            );
-        }
+        diagnostics.extend(preset_diagnostics(&self.custom_presets, "custom_presets"));
         for (field, range) in [
             ("inet4_range", &self.fakeip_ranges.inet4_range),
             ("inet6_range", &self.fakeip_ranges.inet6_range),
@@ -564,7 +717,7 @@ impl DnsConfig {
                 rule.server = FAKEIP_SERVER_TAG.to_string();
             }
         }
-        let built_in = DnsPreset::ALL
+        let built_in = DnsPreset::ORIGINAL
             .into_iter()
             .find(|preset| rules.is_empty() && preset.matches(&servers, &final_server));
         self.current_preset = match built_in {
@@ -581,6 +734,43 @@ impl DnsConfig {
             }
         };
     }
+}
+
+pub(crate) fn preset_diagnostics(presets: &[CustomDnsPreset], key: &str) -> Vec<ConfigDiagnostic> {
+    let label = if key == "custom_presets" {
+        "dns.custom_presets"
+    } else {
+        key
+    };
+    let mut diagnostics = Vec::new();
+    let mut names = HashSet::new();
+    for (idx, preset) in presets.iter().enumerate() {
+        let pointer = format!("/{key}/{idx}");
+        let name = preset.name.as_str();
+        if name.trim().is_empty() {
+            diagnostics.push(ConfigDiagnostic::new(
+                format!("{pointer}/name"),
+                format!("{label}: preset name must not be empty"),
+            ));
+        } else if DnsPreset::from_name(name).is_some() {
+            diagnostics.push(ConfigDiagnostic::new(
+                format!("{pointer}/name"),
+                format!("{label}: {name:?} is the name of a built-in preset"),
+            ));
+        } else if !names.insert(name) {
+            diagnostics.push(ConfigDiagnostic::new(
+                format!("{pointer}/name"),
+                format!("{label}: duplicate preset name {name:?}"),
+            ));
+        }
+        let label = format!("{label}[{idx}]");
+        diagnostics.extend(
+            server_set_diagnostics(&preset.servers, &preset.rules, &preset.final_server)
+                .into_iter()
+                .map(|diagnostic| diagnostic.within(&pointer).labelled(&label)),
+        );
+    }
+    diagnostics
 }
 
 fn server_set_diagnostics(
@@ -610,16 +800,29 @@ fn server_set_diagnostics(
             ));
         }
     }
-    if local_server_tag(servers).is_none() {
-        for (idx, server) in servers.iter().enumerate() {
-            if let Some(hostname) = server.hostname() {
-                diagnostics.push(ConfigDiagnostic::new(
-                    format!("/servers/{idx}/server"),
-                    format!(
-                        "servers[{idx}]: hostname {hostname:?} needs a \"local\" server to resolve it"
-                    ),
-                ));
+    for (idx, server) in servers.iter().enumerate() {
+        let pointer = format!("/servers/{idx}/domain_resolver");
+        if let Some(tag) = server.resolver() {
+            if server.hostname().is_none() || !tags.contains(tag) {
+                diagnostics.push(ConfigDiagnostic::new(pointer, "domain_resolver must reference a server in this preset and is only valid for a hostname"));
+                continue;
             }
+            let mut seen = HashSet::new();
+            let mut next = Some(server);
+            while let Some(entry) = next {
+                if !seen.insert(entry.tag()) {
+                    diagnostics.push(ConfigDiagnostic::new(pointer, "DNS resolver cycle"));
+                    break;
+                }
+                next = entry
+                    .resolver()
+                    .and_then(|tag| servers.iter().find(|s| s.tag() == tag));
+            }
+        } else if let Some(hostname) = server.hostname() {
+            diagnostics.push(ConfigDiagnostic::new(
+                format!("/servers/{idx}/server"),
+                format!("hostname {hostname:?} needs a domain_resolver tag"),
+            ));
         }
     }
     if !tags.contains(final_server) {
@@ -686,6 +889,7 @@ mod tests {
 
     fn doh(tag: &str, server: &str) -> DnsServer {
         DnsServer::Https {
+            domain_resolver: None,
             tag: tag.into(),
             server: server.into(),
             server_port: None,
@@ -788,12 +992,21 @@ mod tests {
     fn preset_names_list_built_ins_before_custom_presets() {
         let dns = with_preset(preset("home", vec![local()], "local"));
         assert_eq!(
-            dns.preset_names(),
+            crate::config::routing::RoutingConfig {
+                dns_presets: dns.custom_presets,
+                ..Default::default()
+            }
+            .preset_names(),
             [
                 "cloudflare_doh",
                 "google_dot",
                 "quad9_doh",
                 "system_local",
+                "yandex_doh",
+                "alidns_doh",
+                "google_doh",
+                "adguard_doh",
+                "tencent_doh",
                 "home"
             ]
         );
@@ -804,22 +1017,26 @@ mod tests {
         let servers = [
             DnsServer::Local { tag: "l".into() },
             DnsServer::Udp {
+                domain_resolver: None,
                 tag: "u".into(),
                 server: "1.1.1.1".into(),
                 server_port: None,
             },
             DnsServer::Tcp {
+                domain_resolver: None,
                 tag: "t".into(),
                 server: "1.1.1.1".into(),
                 server_port: Some(53),
             },
             DnsServer::Tls {
+                domain_resolver: None,
                 tag: "dot".into(),
                 server: "1.1.1.1".into(),
                 server_port: Some(853),
             },
             doh("doh", "1.1.1.1"),
             DnsServer::Quic {
+                domain_resolver: None,
                 tag: "doq".into(),
                 server: "1.1.1.1".into(),
                 server_port: None,
@@ -836,6 +1053,7 @@ mod tests {
         let servers = vec![
             DnsServer::Local { tag: "l".into() },
             DnsServer::Tls {
+                domain_resolver: None,
                 tag: "dot".into(),
                 server: "8.8.8.8".into(),
                 server_port: Some(853),
@@ -941,7 +1159,7 @@ mod tests {
     }
 
     #[test]
-    fn diagnostics_requires_local_only_for_hostname_servers() {
+    fn a_legacy_hostname_gets_an_explicit_local_resolver() {
         let hostname_only =
             with_preset(preset("home", vec![doh("remote", "dns.google")], "remote"));
         let diagnostic = crate::test_helpers::single_diagnostic(hostname_only.diagnostics());
@@ -950,11 +1168,12 @@ mod tests {
 
         let ip_only = with_preset(preset("home", vec![doh("remote", "1.1.1.1")], "remote"));
         assert_eq!(ip_only.diagnostics(), []);
-        let with_local = with_preset(preset(
+        let mut with_local = with_preset(preset(
             "home",
             vec![local(), doh("remote", "dns.google")],
             "remote",
         ));
+        with_local.prepare_for_routing();
         assert_eq!(with_local.diagnostics(), []);
     }
 

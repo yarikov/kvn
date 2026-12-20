@@ -21,7 +21,6 @@ expression: "snapshot_styles(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                                       │                               │                                       │
 │                                       │           Global              │                                       │
 │                                       │           Bypass RU           │                                       │
-│                                       │           Only RU             │                                       │
 │                                       │                               │                                       │
 │                                       │            󰌑 apply            │                                       │
 │                                       └───────────────────────────────┘                                       │
@@ -35,8 +34,9 @@ expression: "snapshot_styles(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                                                       ││                                                      │
 │                                                       ││                                                      │
 │                                                       ││                                                      │
+│                                                       ││                                                      │
 └───────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────┘
- DISCONNECTED                                                                        DoH  Global    (off) never 
+ DISCONNECTED                                                                             Global    (off) never 
 [113x35]
 --- styles ---
 abbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -60,7 +60,6 @@ fcccccccccccccccccccccccccccccccccccccccegggggggggggggggggggggggggggggggeccccccc
 fcccccccccccccccccccccccccccccccccccccccebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbecccccccccccccccccccccccccccccccccccccccf
 fcccccccccccccccccccccccccccccccccccccccebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbecccccccccccccccccccccccccccccccccccccccf
 fcccccccccccccccccccccccccccccccccccccccebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbecccccccccccccccccccccccccccccccccccccccf
-fcccccccccccccccccccccccccccccccccccccccebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbecccccccccccccccccccccccccccccccccccccccf
 fccccccccccccccccccccccccccccccccccccccceeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeecccccccccccccccccccccccccccccccccccccccf
 fcccccccccccccccccccccccccccccccccccccccccccccccccccccccffccccccccccccccccccccccccccccccccccccccccccccccccccccccf
 fcccccccccccccccccccccccccccccccccccccccccccccccccccccccffccccccccccccccccccccccccccccccccccccccccccccccccccccccf
@@ -72,8 +71,9 @@ fcccccccccccccccccccccccccccccccccccccccccccccccccccccccffcccccccccccccccccccccc
 fcccccccccccccccccccccccccccccccccccccccccccccccccccccccffccccccccccccccccccccccccccccccccccccccccccccccccccccccf
 fcccccccccccccccccccccccccccccccccccccccccccccccccccccccffccccccccccccccccccccccccccccccccccccccccccccccccccccccf
 fcccccccccccccccccccccccccccccccccccccccccccccccccccccccffccccccccccccccccccccccccccccccccccccccccccccccccccccccf
+fcccccccccccccccccccccccccccccccccccccccccccccccccccccccffccccccccccccccccccccccccccccccccccccccccccccccccccccccf
 fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-hhhhhhhhhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiijjjiijjjjjjiikkkkkkkkkkkkkkk
+hhhhhhhhhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiijjjjjjiikkkkkkkkkkkkkkk
 a fg=Magenta bg=Black
 b fg=Gray bg=Black
 c fg=Reset bg=Black

@@ -95,38 +95,38 @@ mod tests {
         let _ = handle_routing_mode(&mut model, key('j'));
         assert_eq!(model.routing_selected, 1);
         let _ = handle_routing_mode(&mut model, key('j'));
-        assert_eq!(model.routing_selected, 2);
+        assert_eq!(model.routing_selected, 1);
         let _ = handle_routing_mode(&mut model, key('j'));
-        assert_eq!(model.routing_selected, 2);
+        assert_eq!(model.routing_selected, 1);
 
         let _ = handle_routing_mode(&mut model, key('k'));
-        assert_eq!(model.routing_selected, 1);
+        assert_eq!(model.routing_selected, 0);
         let _ = handle_routing_mode(&mut model, key('g'));
-        assert_eq!(model.routing_selected, 1);
+        assert_eq!(model.routing_selected, 0);
         let _ = handle_ipc_command(&mut model, crate::app::msg::IpcCommand::GoFirst);
         assert_eq!(model.routing_selected, 0);
         let _ = handle_routing_mode(&mut model, key('G'));
-        assert_eq!(model.routing_selected, 2);
+        assert_eq!(model.routing_selected, 1);
     }
 
     #[test]
     fn routing_mode_enter_changes_mode() {
         let mut model = model_with_ru_modes(vec![]);
         model.overlay = Overlay::RoutingMode;
-        model.routing_selected = 2;
+        model.routing_selected = 1;
 
         let effects = handle_routing_mode(&mut model, KeyEvent::from(KeyCode::Enter));
         assert_eq!(
             model.config.settings.geo_routing.mode(&model.routing),
-            "only_ru"
+            "bypass_ru"
         );
         assert_eq!(model.overlay, Overlay::None);
-        assert!(model.status_text().contains("Only RU"));
+        assert!(model.status_text().contains("Bypass RU"));
         assert_eq!(
             effects,
             vec![
                 Effect::SaveSettings,
-                app_log_info("Routing mode changed: Only RU")
+                app_log_info("Routing mode changed: Bypass RU")
             ]
         );
     }
@@ -182,7 +182,7 @@ mod tests {
         let effects = handle_geo_region(&mut model, KeyEvent::from(KeyCode::Enter));
         assert_eq!(
             model.routing.mode_ids(),
-            ["global", "bypass_ru", "only_ru", "bypass_cn", "only_cn"]
+            ["global", "bypass_ru", "bypass_cn"]
         );
         assert_eq!(model.config.settings.geo_routing.mode, "global");
         assert_eq!(model.overlay, Overlay::None);
@@ -264,11 +264,11 @@ mod tests {
         let mut model = model_with_ru_modes(vec![]);
         model.routing.add_region_modes(GeoRegion::Ir);
         model.overlay = Overlay::RoutingMode;
-        model.routing_selected = 4;
+        model.routing_selected = 2;
 
         handle_routing_mode(&mut model, KeyEvent::from(KeyCode::Enter));
 
-        assert_eq!(model.config.settings.geo_routing.mode, "only_ir");
+        assert_eq!(model.config.settings.geo_routing.mode, "bypass_ir");
     }
 
     #[test]

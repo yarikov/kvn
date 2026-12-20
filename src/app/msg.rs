@@ -206,6 +206,8 @@ pub enum IpcCommand {
         edited: Box<crate::config::profile::SettingsDocument>,
     },
     ApplyEditedRouting {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selected_mode: Option<String>,
         base: crate::config::routing::RoutingEditBase,
         edited: Box<crate::config::routing::RoutingConfig>,
     },
@@ -333,6 +335,7 @@ mod tests {
                 edited: Box::default(),
             },
             IpcCommand::ApplyEditedRouting {
+                selected_mode: None,
                 base: crate::config::routing::RoutingEditBase::Raw("{".into()),
                 edited: Box::default(),
             },
@@ -415,11 +418,6 @@ pub struct StateSnapshot {
     pub selected: usize,
     pub routing_selected: usize,
     pub geo_region_selected: usize,
-    pub dns_selected: usize,
-    #[serde(default)]
-    pub dns_preset_draft: Option<String>,
-    #[serde(default)]
-    pub dns_fakeip_draft: Option<bool>,
     #[serde(default)]
     pub theme_draft: Option<String>,
     #[serde(default)]

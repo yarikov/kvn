@@ -15,7 +15,58 @@ use super::profile::{
 };
 use crate::geo::RuleSet;
 
-pub const ROUTING_SCHEMA_VERSION: u32 = 1;
+use super::profile::{ActiveDns, CustomDnsPreset, DnsConfig, DnsPreset, FakeIpRanges, Settings};
+
+pub const ROUTING_SCHEMA_VERSION: u32 = 2;
+
+pub(crate) fn template(region: GeoRegion) -> &'static RoutingConfig {
+    static TEMPLATES: LazyLock<HashMap<GeoRegion, RoutingConfig>> = LazyLock::new(|| {
+        [
+            (GeoRegion::Global, include_str!("../../routing/global.json")),
+            (GeoRegion::Ru, include_str!("../../routing/ru.json")),
+            (GeoRegion::Cn, include_str!("../../routing/cn.json")),
+            (GeoRegion::Ir, include_str!("../../routing/ir.json")),
+        ]
+        .into_iter()
+        .map(|(region, json)| {
+            (
+                region,
+                serde_json::from_str(json).expect("valid bundled routing file"),
+            )
+        })
+        .collect()
+    });
+    &TEMPLATES[&region]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModeDns {
+    /// Preset for sites routed through the VPN.
+    pub proxy: String,
+    /// Preset for sites routed directly.
+    pub direct: String,
+    /// Direct resolver for the VPN server name and ECH.
+    pub server_resolver: String,
+    /// Return synthetic addresses for address queries after preset rules.
+    #[serde(default)]
+    pub fakeip_enabled: bool,
+    /// Synthetic address ranges shared by both site resolvers.
+    #[serde(default, skip_serializing_if = "FakeIpRanges::is_default")]
+    pub fakeip_ranges: FakeIpRanges,
+}
+
+impl From<&DnsConfig> for ModeDns {
+    fn from(dns: &DnsConfig) -> Self {
+        Self {
+            proxy: dns.current_preset.clone(),
+            direct: dns.current_preset.clone(),
+            server_resolver: dns.current_preset.clone(),
+            fakeip_enabled: dns.fakeip_enabled,
+            fakeip_ranges: dns.fakeip_ranges.clone(),
+        }
+    }
+}
 
 static SCHEMA: LazyLock<Value> = LazyLock::new(routing_json_schema);
 
@@ -195,6 +246,7 @@ impl ModeRule {
         }
     }
 
+    #[cfg(test)]
     fn private_networks_direct() -> Self {
         Self {
             matches: RuleMatch::PrivateNetworks,
@@ -305,6 +357,8 @@ pub struct ModeDefinition {
     /// Where traffic no rule matches goes: `proxy` or `direct`.
     #[serde(rename = "final")]
     pub final_outbound: Outbound,
+    /// DNS providers and synthetic addresses for this mode.
+    pub dns: ModeDns,
     /// Rules, in order; the first rule that matches decides.
     #[serde(default)]
     pub rules: Vec<ModeRule>,
@@ -325,6 +379,9 @@ pub struct RoutingConfig {
     /// inner hyphens only.
     #[serde(default)]
     pub rule_sets: BTreeMap<String, RuleSetSource>,
+    /// Custom DNS presets shared by all modes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dns_presets: Vec<CustomDnsPreset>,
     /// Routing modes. The `global` mode is required and sends everything
     /// through the tunnel.
     #[serde(default)]
@@ -339,12 +396,7 @@ impl Default for RoutingConfig {
 
 impl RoutingConfig {
     pub(crate) fn with_region_modes(regions: &[GeoRegion]) -> Self {
-        let mut config = Self {
-            json_schema: None,
-            schema_version: ROUTING_SCHEMA_VERSION,
-            rule_sets: BTreeMap::new(),
-            modes: vec![global_mode()],
-        };
+        let mut config = template(GeoRegion::Global).clone();
         for region in regions {
             config.add_region_modes(*region);
         }
@@ -353,20 +405,18 @@ impl RoutingConfig {
 
     pub fn add_region_modes(&mut self, region: GeoRegion) -> bool {
         let mut extended = self.clone();
-        for mode in region_modes(region) {
+        let defaults = template(region);
+        for mode in &defaults.modes {
             if extended.mode(&mode.id).is_none() {
-                extended.modes.push(mode);
+                extended.modes.push(mode.clone());
             }
         }
-        let missing: Vec<RuleSet> = crate::geo::RULE_SETS
-            .iter()
-            .filter(|rule_set| {
-                crate::geo::region_rule_set_tags(region).contains(&&*rule_set.tag)
-                    && !extended.rule_sets.contains_key(&*rule_set.tag)
-            })
-            .cloned()
-            .collect();
-        extended.insert_all(&missing);
+        for (tag, source) in &defaults.rule_sets {
+            extended
+                .rule_sets
+                .entry(tag.clone())
+                .or_insert_with(|| source.clone());
+        }
         if extended == *self || !extended.diagnostics().is_empty() {
             return false;
         }
@@ -381,6 +431,28 @@ impl RoutingConfig {
                 config.insert_all(rule_sets);
             }
         }
+        config
+    }
+
+    pub(crate) fn previous_defaults(geo: &GeoRouting) -> Self {
+        let mut config = Self::for_new_file(geo);
+        let mut modes = Vec::new();
+        for bypass in config.modes {
+            modes.push(bypass.clone());
+            if let Some(country) = bypass.id.strip_prefix("bypass_") {
+                let mut only = bypass.clone();
+                only.id = format!("only_{country}");
+                only.name = format!("Only {}", country.to_uppercase());
+                only.final_outbound = Outbound::Direct;
+                for rule in &mut only.rules {
+                    if matches!(rule.matches, RuleMatch::RuleSet(_)) {
+                        rule.route = RuleRoute::Proxy;
+                    }
+                }
+                modes.push(only);
+            }
+        }
+        config.modes = modes;
         config
     }
 
@@ -414,6 +486,65 @@ impl RoutingConfig {
             mode.rules.splice(0..0, missing);
         }
         changed
+    }
+
+    pub fn active_mode(&self, settings: &Settings) -> &ModeDefinition {
+        self.mode(settings.geo_routing.mode(self))
+            .expect("validated routing has a global mode")
+    }
+
+    pub fn uses_direct_dns(&self, mode: &ModeDefinition, rules: &[ModeRule]) -> bool {
+        self.uses_site_dns(mode, rules, Outbound::Direct)
+    }
+
+    fn uses_site_dns(&self, mode: &ModeDefinition, rules: &[ModeRule], role: Outbound) -> bool {
+        mode.final_outbound == role
+            || rules.iter().any(|rule| {
+                let applies = rule.route == RuleRoute::from(role)
+                    || (role == Outbound::Proxy && rule.route == RuleRoute::Block);
+                applies
+                    && match &rule.matches {
+                        RuleMatch::Domain(_) => true,
+                        RuleMatch::RuleSet(tag) => self
+                            .rule_sets
+                            .get(tag)
+                            .is_some_and(|s| s.kind == RuleSetKind::Geosite),
+                        _ => false,
+                    }
+            })
+    }
+
+    pub fn active_dns(&self, settings: &Settings) -> [Option<ActiveDns>; 3] {
+        let mode = self.active_mode(settings);
+        let dns = &mode.dns;
+        let proxy = self.uses_site_dns(mode, &mode.rules, Outbound::Proxy);
+        let bootstrap = self
+            .preset(dns, &dns.server_resolver)
+            .map(ActiveDns::bootstrap);
+        [
+            proxy.then(|| self.preset(dns, &dns.proxy)).flatten(),
+            self.uses_direct_dns(mode, &mode.rules)
+                .then(|| self.preset(dns, &dns.direct))
+                .flatten(),
+            bootstrap,
+        ]
+    }
+
+    pub fn preset(&self, dns: &ModeDns, name: &str) -> Option<ActiveDns> {
+        ActiveDns::resolve(
+            name,
+            &self.dns_presets,
+            dns.fakeip_enabled,
+            &dns.fakeip_ranges,
+        )
+    }
+
+    pub fn preset_names(&self) -> Vec<&str> {
+        DnsPreset::ALL
+            .into_iter()
+            .map(|preset| -> &str { preset.name() })
+            .chain(self.dns_presets.iter().map(|p| p.name.as_str()))
+            .collect()
     }
 
     pub fn mode(&self, id: &str) -> Option<&ModeDefinition> {
@@ -479,7 +610,7 @@ impl RoutingConfig {
                 ));
             }
         }
-        for builtin in crate::geo::RULE_SETS {
+        for builtin in crate::geo::RULE_SETS.iter() {
             if let Some(source) = self.rule_sets.get(&*builtin.tag)
                 && source.kind != builtin.kind
             {
@@ -494,6 +625,11 @@ impl RoutingConfig {
                 ));
             }
         }
+        diagnostics.extend(
+            super::profile::preset_diagnostics(&self.dns_presets, "dns_presets")
+                .into_iter()
+                .map(|d| problem(d.pointer, d.message)),
+        );
         diagnostics.extend(self.mode_diagnostics());
         diagnostics
     }
@@ -503,6 +639,38 @@ impl RoutingConfig {
         let mut ids = HashSet::new();
         for (index, mode) in self.modes.iter().enumerate() {
             let pointer = format!("/modes/{index}");
+            let dns = &mode.dns;
+            for (field, name) in [
+                ("proxy", &dns.proxy),
+                ("direct", &dns.direct),
+                ("server_resolver", &dns.server_resolver),
+            ] {
+                if DnsPreset::from_name(name).is_none()
+                    && !self.dns_presets.iter().any(|p| p.name == *name)
+                {
+                    diagnostics.push(problem(
+                        format!("{pointer}/dns/{field}"),
+                        format!("unknown DNS preset {name:?}"),
+                    ));
+                }
+            }
+            if dns.server_resolver == DnsPreset::TencentDoh.name() {
+                diagnostics.push(problem(
+                    format!("{pointer}/dns/server_resolver"),
+                    "doh.pub needs a separate bootstrap resolver",
+                ));
+            }
+            for (key, value) in [
+                ("inet4_range", &dns.fakeip_ranges.inet4_range),
+                ("inet6_range", &dns.fakeip_ranges.inet6_range),
+            ] {
+                if !super::profile::is_ip_prefix(value) {
+                    diagnostics.push(problem(
+                        format!("{pointer}/dns/fakeip_ranges/{key}"),
+                        "invalid IP prefix",
+                    ));
+                }
+            }
             if !is_valid_mode_id(&mode.id) {
                 diagnostics.push(problem(
                     format!("{pointer}/id"),
@@ -563,39 +731,6 @@ impl RoutingConfig {
 }
 
 pub const GLOBAL_MODE_ID: &str = "global";
-
-fn global_mode() -> ModeDefinition {
-    ModeDefinition {
-        id: GLOBAL_MODE_ID.to_string(),
-        name: "Global".to_string(),
-        final_outbound: Outbound::Proxy,
-        rules: Vec::new(),
-    }
-}
-
-fn region_modes(region: GeoRegion) -> Vec<ModeDefinition> {
-    let tags = crate::geo::region_rule_set_tags(region);
-    if tags.is_empty() {
-        return Vec::new();
-    }
-    let mode = |kind: &str, name: &str, region_outbound: Outbound, final_outbound: Outbound| {
-        ModeDefinition {
-            id: format!("{kind}_{}", region.as_str()),
-            name: format!("{name} {}", region.code_upper()),
-            final_outbound,
-            rules: std::iter::once(ModeRule::private_networks_direct())
-                .chain(
-                    tags.iter()
-                        .map(|tag| ModeRule::rule_set(tag, region_outbound, true)),
-                )
-                .collect(),
-        }
-    };
-    vec![
-        mode("bypass", "Bypass", Outbound::Direct, Outbound::Proxy),
-        mode("only", "Only", Outbound::Proxy, Outbound::Direct),
-    ]
-}
 
 fn is_plain_domain(domain: &str) -> bool {
     !domain.contains(|c: char| c == '*' || c == '/' || c.is_whitespace())
@@ -663,7 +798,20 @@ pub fn load_routing_at(
     create_missing: bool,
 ) -> Result<RoutingConfig> {
     match fs::read_to_string(path) {
-        Ok(contents) => parse_routing(&contents, path),
+        Ok(contents) => {
+            let config = parse_routing(&contents, path)?;
+            if create_missing && super::schema_version_of(&contents, path)? == 1 {
+                super::recovery::preserve_at(
+                    path,
+                    super::recovery::RecoveryKind::RoutingMigration,
+                    contents.as_bytes(),
+                )?;
+                write_routing_at(path, &config, |bytes| {
+                    crate::atomic_write::write_if_unchanged(path, bytes, Some(contents.as_bytes()))
+                })?;
+            }
+            Ok(config)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let config = RoutingConfig::for_new_file(geo_routing);
             if create_missing {
@@ -701,7 +849,26 @@ impl RoutingProblem {
 }
 
 pub(crate) fn check_routing(contents: &str) -> std::result::Result<RoutingConfig, RoutingProblem> {
-    let document: Value = serde_json::from_str(contents).map_err(RoutingProblem::Json)?;
+    check_with_dns(contents, &DnsConfig::default())
+}
+
+pub(crate) fn check_with_dns(
+    contents: &str,
+    dns: &DnsConfig,
+) -> std::result::Result<RoutingConfig, RoutingProblem> {
+    let mut document: Value = serde_json::from_str(contents).map_err(RoutingProblem::Json)?;
+    if document["schema_version"] == 1 {
+        document["schema_version"] = ROUTING_SCHEMA_VERSION.into();
+        if let Some(modes) = document["modes"].as_array_mut() {
+            for mode in modes.iter_mut().filter_map(Value::as_object_mut) {
+                mode.entry("dns")
+                    .or_insert_with(|| serde_json::json!(ModeDns::from(dns)));
+            }
+        }
+        if !dns.custom_presets.is_empty() && document.get("dns_presets").is_none() {
+            document["dns_presets"] = serde_json::json!(dns.custom_presets);
+        }
+    }
     if let Some(version) = document.get("schema_version").and_then(Value::as_u64)
         && version > u64::from(ROUTING_SCHEMA_VERSION)
     {
@@ -765,10 +932,20 @@ pub(crate) enum RoutingCommit {
     },
 }
 
+#[cfg(test)]
 pub(crate) fn commit_edit_at(
     path: &Path,
     base: &RoutingEditBase,
     edited: &RoutingConfig,
+) -> Result<RoutingCommit> {
+    commit_edit_with_mode(path, base, edited, None)
+}
+
+pub(crate) fn commit_edit_with_mode(
+    path: &Path,
+    base: &RoutingEditBase,
+    edited: &RoutingConfig,
+    selected_mode: Option<&str>,
 ) -> Result<RoutingCommit> {
     let contents = fs::read_to_string(path).with_context(|| format!("Failed to read {path:?}"))?;
     into_result(edited.diagnostics()).context("The edited routing.json is invalid")?;
@@ -804,6 +981,12 @@ pub(crate) fn commit_edit_at(
             edited.clone()
         }
     };
+    if let Some(id) = selected_mode {
+        anyhow::ensure!(
+            saved.declares(id),
+            "Mode {id} no longer exists in routing.json"
+        );
+    }
     let json = serde_json::to_string_pretty(&saved)?;
     crate::atomic_write::write_if_unchanged(path, json.as_bytes(), Some(contents.as_bytes()))
         .with_context(|| format!("Failed to update {path:?}"))?;
@@ -911,16 +1094,101 @@ mod tests {
         let config =
             RoutingConfig::for_new_file(&geo_routing(&[GeoRegion::Cn, GeoRegion::Ru], None));
 
-        assert_eq!(
-            mode_ids(&config),
-            ["global", "bypass_ru", "only_ru", "bypass_cn", "only_cn"]
-        );
+        assert_eq!(mode_ids(&config), ["global", "bypass_ru", "bypass_cn"]);
         assert!(config.diagnostics().is_empty());
     }
 
     #[test]
-    fn default_modes_route_their_region_as_before() {
-        let config = RoutingConfig::default();
+    fn bundled_configs_are_complete_install_and_reset_templates() {
+        for (region, direct) in [
+            (GeoRegion::Global, None),
+            (GeoRegion::Ru, Some("yandex_doh")),
+            (GeoRegion::Cn, Some("alidns_doh")),
+            (GeoRegion::Ir, Some("cloudflare_doh")),
+        ] {
+            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("routing/{}.json", region.as_str()));
+            let json = fs::read_to_string(file).unwrap();
+            let config = check_routing(&json).unwrap();
+            assert_eq!(config, RoutingConfig::with_region_modes(&[region]));
+            assert_eq!(&config.modes[0], &template(GeoRegion::Global).modes[0]);
+            assert_eq!(config.modes.len(), 1 + usize::from(direct.is_some()));
+            for mode in &config.modes {
+                let mut expected = ModeDns::from(&DnsConfig::default());
+                if mode.id != GLOBAL_MODE_ID {
+                    expected.direct = direct.unwrap().into();
+                }
+                assert_eq!(mode.dns, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn routing_schema_checks_servers_and_rules_in_the_shared_catalog() {
+        let mut doc = serde_json::to_value(RoutingConfig::default()).unwrap();
+        doc["dns_presets"] = json!([{"name":"office","servers":[
+            {"type":"local","tag":"lan"},
+            {"type":"udp","tag":"udp","server":"192.168.1.1","server_port":53},
+            {"type":"tcp","tag":"tcp","server":"1.0.0.1"},
+            {"type":"tls","tag":"tls","server":"8.8.8.8"},
+            {"type":"https","tag":"https","server":"dns.example","domain_resolver":"udp","path":"/dns-query"},
+            {"type":"quic","tag":"quic","server":"9.9.9.9"}
+        ],"rules":[{"server":"lan","domain_suffix":["lan"],"disable_cache":true}],"final_server":"https"}]);
+        doc["modes"][0]["dns"]["proxy"] = "office".into();
+        check_routing(&doc.to_string()).unwrap();
+        doc["dns_presets"][0]["servers"][0]["typo"] = true.into();
+        doc["dns_presets"][0]["servers"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("server");
+        let errors = schema_diagnostics_against(&SCHEMA, &doc);
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.pointer == "/dns_presets/0/servers/0/typo")
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.pointer == "/dns_presets/0/servers/1")
+        );
+    }
+
+    #[test]
+    fn dns_diagnostics_locate_cycles_missing_roles_and_unknown_references() {
+        let mut routing = RoutingConfig {
+            dns_presets: serde_json::from_value(json!([{"name":"home","servers":[
+            {"type":"https","tag":"first","server":"first.example","domain_resolver":"second"},
+            {"type":"https","tag":"second","server":"second.example","domain_resolver":"first"}
+        ],"rules":[{"server":"missing"}],"final_server":"absent"}]))
+            .unwrap(),
+            ..RoutingConfig::default()
+        };
+        routing.modes[0].dns.proxy = "unknown".into();
+        routing.modes[0].dns.server_resolver = "tencent_doh".into();
+        let errors = pointers(&routing);
+        for path in [
+            "/dns_presets/0/servers/0/domain_resolver",
+            "/dns_presets/0/rules/0/server",
+            "/dns_presets/0/final_server",
+            "/modes/0/dns/proxy",
+            "/modes/0/dns/server_resolver",
+        ] {
+            assert!(errors.iter().any(|p| p == path), "{errors:?}");
+        }
+        for field in ["proxy", "direct", "server_resolver"] {
+            let mut document = serde_json::to_value(RoutingConfig::default()).unwrap();
+            document["modes"][0]["dns"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            assert!(!schema_diagnostics_against(&SCHEMA, &document).is_empty());
+        }
+    }
+
+    #[test]
+    fn migrated_modes_route_their_region_as_before() {
+        let config = crate::test_helpers::migrated_routing();
 
         let global = config.mode("global").unwrap();
         assert_eq!(global.name, "Global");
@@ -1073,7 +1341,7 @@ mod tests {
 
     #[test]
     fn diagnostics_point_at_the_offending_mode() {
-        let mut config = RoutingConfig::default();
+        let mut config = crate::test_helpers::migrated_routing();
         config.rule_sets.remove("geoip-cn");
         let global = config
             .modes
@@ -1126,7 +1394,7 @@ mod tests {
         config.modes.retain(|mode| mode.id != "global");
         assert!(pointers(&config).contains(&"/modes".to_string()));
 
-        let mut config = RoutingConfig::default();
+        let mut config = crate::test_helpers::migrated_routing();
         config.modes[0]
             .rules
             .push(ModeRule::rule_set("geoip-ru", Outbound::Direct, true));
@@ -1165,7 +1433,7 @@ mod tests {
         let created = load_routing_at(&path, &in_use, true).unwrap();
         assert_eq!(created, shown);
         assert!(created.rule_set("geoip-telegram").is_some());
-        assert!(created.mode("only_ir").is_some());
+        assert!(created.mode("only_ir").is_none());
         assert_eq!(
             load_routing_at(&path, &GeoRouting::default(), true).unwrap(),
             created
@@ -1226,7 +1494,7 @@ mod tests {
         let mut config = RoutingConfig::for_new_file(&GeoRouting::default());
 
         assert!(config.add_region_modes(GeoRegion::Cn));
-        assert_eq!(mode_ids(&config), ["global", "bypass_cn", "only_cn"]);
+        assert_eq!(mode_ids(&config), ["global", "bypass_cn"]);
         assert_eq!(
             config.rule_set("geoip-cn"),
             crate::geo::RULE_SETS
@@ -1257,9 +1525,9 @@ mod tests {
         config.modes[0].name = "Everything".into();
         config.add_region_modes(GeoRegion::Ru);
 
-        assert_eq!(config.mode_ids(), ["global", "bypass_ru", "only_ru"]);
+        assert_eq!(config.mode_ids(), ["global", "bypass_ru"]);
         assert_eq!(config.mode_name("global"), "Everything");
-        assert_eq!(config.mode_name("only_ru"), "Only RU");
+        assert_eq!(config.mode_name("bypass_ru"), "Bypass RU");
         assert_eq!(config.mode_name("work"), "work");
         assert!(config.declares("bypass_ru"));
         assert!(!config.declares("work"));
@@ -1332,9 +1600,9 @@ mod tests {
 
     #[test]
     fn a_saved_edit_merges_with_the_file_and_drops_the_editor_schema() {
-        let base = RoutingConfig::default();
+        let base = crate::test_helpers::migrated_routing();
         let (_dir, path) = written(&renamed(&base, "bypass_ru", "Russia"));
-        let mut edited = renamed(&base, "only_cn", "China");
+        let mut edited = renamed(&base, "bypass_cn", "China");
         edited.json_schema = Some("file:///run/user/1000/kvn/routing.schema.json".into());
 
         let commit = commit_edit_at(
@@ -1347,7 +1615,7 @@ mod tests {
         let on_disk = load_routing_at(&path, &GeoRouting::default(), false).unwrap();
         assert_eq!(commit, RoutingCommit::Saved(on_disk.clone()));
         assert_eq!(on_disk.mode_name("bypass_ru"), "Russia");
-        assert_eq!(on_disk.mode_name("only_cn"), "China");
+        assert_eq!(on_disk.mode_name("bypass_cn"), "China");
         assert_eq!(on_disk.json_schema, None);
     }
 

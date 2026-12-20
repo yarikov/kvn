@@ -93,6 +93,14 @@ pub(crate) fn first_issue(
 ) -> Option<ConfigIssue> {
     let settings_error = match load.source {
         ConfigSource::Combined => None,
+        _ if routing_error.is_some()
+            && load
+                .settings_error
+                .as_ref()
+                .is_some_and(|error| error.is::<super::dns_migration::MigratingDns>()) =>
+        {
+            None
+        }
         ConfigSource::Split {
             settings_missing: true,
             ..
@@ -214,7 +222,11 @@ fn parse_config_edit(
     }
     let config = match file {
         ConfigFile::Settings => {
-            let diagnostics = settings_schema_diagnostics(&document);
+            let diagnostics = if version == 1 {
+                Vec::new()
+            } else {
+                settings_schema_diagnostics(&document)
+            };
             if !diagnostics.is_empty() {
                 return Err(diagnostics_issue(contents, diagnostics));
             }

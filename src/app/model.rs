@@ -7,7 +7,7 @@ use crate::config::load_config;
 use crate::config::profile::ConfigFile;
 use crate::config::profile::{Config, Profile};
 use crate::config::repair::ConfigIssue;
-use crate::config::routing::{ModeRule, RoutingConfig};
+use crate::config::routing::{ModeDns, ModeRule, RoutingConfig};
 use crate::ui::styles::Theme;
 use jiff::Timestamp;
 
@@ -21,7 +21,6 @@ pub enum Overlay {
     ConfirmDisable(DisableTarget),
     RoutingMode,
     GeoRegions,
-    DnsSettings,
     Support,
     Onboarding(crate::onboarding::OnboardingStep),
 }
@@ -57,18 +56,16 @@ impl SettingsMenuPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsMenuEntry {
     Connection,
-    Dns,
     Interface,
     Routing,
 }
 
 impl SettingsMenuEntry {
-    pub const ALL: [Self; 4] = [Self::Connection, Self::Dns, Self::Interface, Self::Routing];
+    pub const ALL: [Self; 3] = [Self::Connection, Self::Interface, Self::Routing];
 
     pub fn settings_pointer(self) -> &'static str {
         match self {
             Self::Connection => "/auto_connect",
-            Self::Dns => "/dns",
             Self::Interface => "/theme",
             Self::Routing => "/geo_routing",
         }
@@ -77,7 +74,6 @@ impl SettingsMenuEntry {
     pub fn key(self) -> char {
         match self {
             Self::Connection => 'c',
-            Self::Dns => 'd',
             Self::Interface => 'i',
             Self::Routing => 'r',
         }
@@ -86,7 +82,6 @@ impl SettingsMenuEntry {
     pub fn label(self) -> &'static str {
         match self {
             Self::Connection => "Connection",
-            Self::Dns => "DNS",
             Self::Interface => "Interface",
             Self::Routing => "Routing",
         }
@@ -108,12 +103,16 @@ impl SettingsMenuEntry {
 pub enum RoutingPageLine {
     Row(usize),
     Blank,
+    DnsHeading,
+    LocalHint,
+    ExitHint(&'static str),
     RulesHeading,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoutingSettingsRow {
     Mode,
+    Dns(DnsRow),
     Rule(usize),
     Final,
 }
@@ -124,11 +123,52 @@ pub struct RoutingSettingsDraft {
     pub mode: Option<String>,
     #[serde(default)]
     pub mode_rules: BTreeMap<String, ModeRulesDraft>,
+    #[serde(default)]
+    pub mode_dns: BTreeMap<String, ModeDnsDraft>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeDnsDraft {
+    pub saved: ModeDns,
+    pub edited: ModeDns,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DnsRow {
+    Proxy,
+    Direct,
+    Bootstrap,
+    FakeIp,
+}
+
+impl DnsRow {
+    pub fn field(self) -> &'static str {
+        match self {
+            Self::Proxy => "proxy",
+            Self::Direct => "direct",
+            Self::Bootstrap => "server_resolver",
+            Self::FakeIp => "fakeip_enabled",
+        }
+    }
+    pub fn value(self, dns: &ModeDns) -> &str {
+        match self {
+            Self::Proxy => &dns.proxy,
+            Self::Direct => &dns.direct,
+            Self::Bootstrap => &dns.server_resolver,
+            Self::FakeIp => {
+                if dns.fakeip_enabled {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
+        }
+    }
 }
 
 impl RoutingSettingsDraft {
     pub fn is_empty(&self) -> bool {
-        self.mode.is_none() && self.mode_rules.is_empty()
+        self.mode.is_none() && self.mode_rules.is_empty() && self.mode_dns.is_empty()
     }
 }
 
@@ -140,6 +180,7 @@ pub struct ModeRulesDraft {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutingRulesEdit {
+    pub selected_mode: Option<String>,
     pub base: RoutingConfig,
     pub edited: RoutingConfig,
 }
@@ -164,20 +205,6 @@ pub enum UpdateTrigger {
     Automatic,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DnsSettingsItem {
-    Preset,
-    ToggleFakeIp,
-}
-
-impl DnsSettingsItem {
-    pub const ALL: [DnsSettingsItem; 2] = [DnsSettingsItem::Preset, DnsSettingsItem::ToggleFakeIp];
-
-    pub fn from_index(idx: usize) -> Option<Self> {
-        Self::ALL.get(idx).copied()
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HelpContext {
     #[default]
@@ -188,7 +215,6 @@ pub enum HelpContext {
     ConfirmDisable(DisableTarget),
     RoutingMode,
     GeoRegions,
-    DnsSettings,
     Support,
     Onboarding(crate::onboarding::OnboardingStep),
 }
@@ -202,7 +228,6 @@ impl HelpContext {
             Self::ConfirmDisable(target) => Overlay::ConfirmDisable(target),
             Self::RoutingMode => Overlay::RoutingMode,
             Self::GeoRegions => Overlay::GeoRegions,
-            Self::DnsSettings => Overlay::DnsSettings,
             Self::Support => Overlay::Support,
             Self::Onboarding(step) => Overlay::Onboarding(step),
         }
@@ -400,9 +425,6 @@ pub struct Model {
     pub auto_connect_pending: bool,
     pub routing_selected: usize,
     pub geo_region_selected: usize,
-    pub dns_selected: usize,
-    pub dns_preset_draft: Option<String>,
-    pub dns_fakeip_draft: Option<bool>,
     pub routing_fallback: Option<crate::config::profile::RoutingFallback>,
     pub logs: VecDeque<String>,
     pub rule_set_updates: HashMap<String, UpdateTrigger>,
@@ -725,9 +747,6 @@ impl Model {
             auto_connect_pending: false,
             routing_selected: 0,
             geo_region_selected: 0,
-            dns_selected: 0,
-            dns_preset_draft: None,
-            dns_fakeip_draft: None,
             routing_fallback: None,
             logs: VecDeque::new(),
             rule_set_updates: HashMap::new(),
@@ -803,9 +822,6 @@ impl Model {
             auto_connect_pending: false,
             routing_selected: 0,
             geo_region_selected: 0,
-            dns_selected: 0,
-            dns_preset_draft: None,
-            dns_fakeip_draft: None,
             routing_fallback: None,
             logs: VecDeque::new(),
             rule_set_updates: HashMap::new(),
@@ -920,7 +936,7 @@ impl Model {
     pub fn settings_menu_len(&self, page: SettingsMenuPage) -> usize {
         match page {
             SettingsMenuPage::Root => SettingsMenuEntry::ALL.len(),
-            SettingsMenuPage::Routing => self.shown_mode_rules().len() + 2,
+            SettingsMenuPage::Routing => self.shown_mode_rules().len() + self.first_rule_row() + 1,
             SettingsMenuPage::Connection | SettingsMenuPage::Interface => 2,
         }
     }
@@ -974,36 +990,100 @@ impl Model {
         }
     }
 
+    pub fn dns_rows(&self) -> &'static [DnsRow] {
+        use DnsRow::*;
+        if self
+            .routing
+            .mode(self.shown_routing_mode())
+            .is_some_and(|mode| self.routing.uses_direct_dns(mode, self.shown_mode_rules()))
+        {
+            &[Proxy, Direct, Bootstrap, FakeIp]
+        } else {
+            &[Proxy, Bootstrap, FakeIp]
+        }
+    }
+
+    pub fn first_rule_row(&self) -> usize {
+        1 + self.dns_rows().len()
+    }
+
+    pub fn shown_dns(&self) -> &ModeDns {
+        let id = self.shown_routing_mode();
+        if let Some(draft) = self
+            .routing_settings_draft
+            .as_ref()
+            .and_then(|d| d.mode_dns.get(id))
+        {
+            &draft.edited
+        } else {
+            &self
+                .routing
+                .mode(id)
+                .unwrap_or_else(|| self.routing.active_mode(&self.config.settings))
+                .dns
+        }
+    }
+
+    pub fn draft_dns(&mut self, edited: ModeDns) {
+        let id = self.shown_routing_mode().to_owned();
+        let Some(mode) = self.routing.mode(&id) else {
+            return;
+        };
+        let drafts = &mut self.routing_settings_draft.get_or_insert_default().mode_dns;
+        let saved = drafts.get(&id).map_or(&mode.dns, |d| &d.saved).clone();
+        if saved == edited {
+            drafts.remove(&id);
+        } else {
+            drafts.insert(id, ModeDnsDraft { saved, edited });
+        }
+        self.drop_empty_routing_settings_draft();
+    }
+
     pub fn routing_rules_edit(&self) -> Option<RoutingRulesEdit> {
-        let orders = &self.routing_settings_draft.as_ref()?.mode_rules;
-        if orders.is_empty() {
+        let draft = self.routing_settings_draft.as_ref()?;
+        if draft.mode_rules.is_empty() && draft.mode_dns.is_empty() {
             return None;
         }
-        let with_rules = |rules: fn(&ModeRulesDraft) -> &Vec<ModeRule>| {
-            let mut routing = self.routing.clone();
-            for mode in &mut routing.modes {
-                if let Some(draft) = orders.get(&mode.id) {
-                    mode.rules = rules(draft).clone();
-                }
+        let mut base = self.routing.clone();
+        let mut edited = base.clone();
+        for (old, new) in base.modes.iter_mut().zip(&mut edited.modes) {
+            if let Some(rules) = draft.mode_rules.get(&old.id) {
+                old.rules = rules.saved.clone();
+                new.rules = rules.rules.clone();
             }
-            routing
-        };
+            if let Some(dns) = draft.mode_dns.get(&old.id) {
+                old.dns = dns.saved.clone();
+                new.dns = dns.edited.clone();
+            }
+        }
         Some(RoutingRulesEdit {
-            base: with_rules(|draft| &draft.saved),
-            edited: with_rules(|draft| &draft.rules),
+            base,
+            edited,
+            selected_mode: draft.mode.clone(),
         })
     }
 
     pub fn routing_page_lines(&self) -> Vec<RoutingPageLine> {
-        let len = self.settings_menu_len(SettingsMenuPage::Routing);
-        [
-            RoutingPageLine::Row(0),
-            RoutingPageLine::Blank,
-            RoutingPageLine::RulesHeading,
-        ]
-        .into_iter()
-        .chain((1..len).map(RoutingPageLine::Row))
-        .collect()
+        use RoutingPageLine::*;
+        let mut lines = vec![Row(0), Blank, DnsHeading];
+        lines.extend((1..self.first_rule_row()).map(Row));
+        if self
+            .dns_rows()
+            .iter()
+            .any(|row| row.value(self.shown_dns()) == "system_local")
+        {
+            lines.push(LocalHint);
+        }
+        match self.shown_routing_mode() {
+            "only_ru" => lines.push(ExitHint("RU exit? Try Yandex DoH via VPN")),
+            "only_cn" => lines.push(ExitHint("CN exit? Try AliDNS DoH via VPN")),
+            _ => {}
+        }
+        lines.extend([Blank, RulesHeading]);
+        lines.extend(
+            (self.first_rule_row()..self.settings_menu_len(SettingsMenuPage::Routing)).map(Row),
+        );
+        lines
     }
 
     pub fn routing_settings_selected(&self) -> usize {
@@ -1023,12 +1103,6 @@ impl Model {
             Overlay::SettingsMenu(SettingsMenuPage::Interface) => {
                 Some(["/theme", "/icons"][selected.min(1)])
             }
-            Overlay::DnsSettings => {
-                DnsSettingsItem::from_index(self.dns_selected).map(|item| match item {
-                    DnsSettingsItem::Preset => "/dns/current_preset",
-                    DnsSettingsItem::ToggleFakeIp => "/dns/fakeip_enabled",
-                })
-            }
             _ => None,
         }
     }
@@ -1037,7 +1111,12 @@ impl Model {
         let rules = self.shown_mode_rules().len();
         match self.routing_settings_selected() {
             0 => RoutingSettingsRow::Mode,
-            index if index <= rules => RoutingSettingsRow::Rule(index - 1),
+            index if index < self.first_rule_row() => {
+                RoutingSettingsRow::Dns(self.dns_rows()[index - 1])
+            }
+            index if index < rules + self.first_rule_row() => {
+                RoutingSettingsRow::Rule(index - self.first_rule_row())
+            }
             _ => RoutingSettingsRow::Final,
         }
     }
@@ -1168,9 +1247,6 @@ impl Model {
             auto_connect_pending: false,
             routing_selected: 0,
             geo_region_selected: 0,
-            dns_selected: 0,
-            dns_preset_draft: None,
-            dns_fakeip_draft: None,
             routing_fallback: None,
             logs: VecDeque::new(),
             rule_set_updates: HashMap::new(),
@@ -1228,13 +1304,11 @@ mod tests {
         let mut pointer = |overlay, selected| {
             model.overlay = overlay;
             model.settings_menu_selected = selected;
-            model.dns_selected = selected;
             model.settings_file_pointer()
         };
         let page = Overlay::SettingsMenu;
-        assert_eq!(pointer(page(SettingsMenuPage::Root), 1), Some("/dns"));
         assert_eq!(
-            pointer(page(SettingsMenuPage::Root), 3),
+            pointer(page(SettingsMenuPage::Root), 2),
             Some("/geo_routing")
         );
         assert_eq!(
@@ -1244,14 +1318,6 @@ mod tests {
         assert_eq!(
             pointer(page(SettingsMenuPage::Interface), 1),
             Some("/icons")
-        );
-        assert_eq!(
-            pointer(Overlay::DnsSettings, 0),
-            Some("/dns/current_preset")
-        );
-        assert_eq!(
-            pointer(Overlay::DnsSettings, 1),
-            Some("/dns/fakeip_enabled")
         );
         assert_eq!(pointer(Overlay::None, 0), None);
     }
@@ -1729,6 +1795,7 @@ mod tests {
         let saved = rules[1..].to_vec();
         model.routing_settings_draft = Some(RoutingSettingsDraft {
             mode: None,
+            mode_dns: Default::default(),
             mode_rules: [(
                 "bypass_ru".to_string(),
                 ModeRulesDraft {
@@ -1746,8 +1813,8 @@ mod tests {
         assert_eq!(rules_of(&edit.base, "bypass_ru"), saved);
         assert_eq!(rules_of(&edit.edited, "bypass_ru"), moved);
         assert_eq!(
-            rules_of(&edit.edited, "only_ru"),
-            rules_of(&model.routing, "only_ru")
+            rules_of(&edit.edited, "global"),
+            rules_of(&model.routing, "global")
         );
     }
 

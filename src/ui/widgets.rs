@@ -184,19 +184,6 @@ impl<'a> Widget for StatusBar<'a> {
             ConnectionState::Idle => (" DISCONNECTED ", self.model.theme.offline_badge()),
         };
 
-        let dns = &self.model.config.settings.dns;
-        let dns_label = if dns.fakeip_enabled {
-            "fakeip".to_string()
-        } else {
-            dns.active()
-                .and_then(|active| {
-                    active
-                        .final_server_entry()
-                        .map(|s| s.kind_label().to_string())
-                })
-                .unwrap_or_else(|| "?".to_string())
-        };
-
         let mut right = Vec::new();
         if self.model.config.settings.kill_switch {
             right.push(("KS".to_string(), self.model.theme.accent(), 4));
@@ -204,7 +191,6 @@ impl<'a> Widget for StatusBar<'a> {
         if self.model.config.settings.auto_connect {
             right.push(("Auto".to_string(), self.model.theme.accent(), 0));
         }
-        right.push((dns_label, self.model.theme.accent(), 1_u8));
         let routing_mode = self
             .model
             .config

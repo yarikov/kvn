@@ -208,17 +208,17 @@ to keep it.
 - `reset` creates the chosen files as a fresh install does.
   - `--profiles` resets `profiles.json`: every profile and subscription.
     Settings stay.
-  - `--settings` resets `settings.json`: theme, DNS, kill switch, routing
+  - `--settings` resets `settings.json`: theme, kill switch, routing
     mode, update schedules, and the HWID, so subscriptions that send it see a
-    new device.
+    new device. DNS presets and per-mode choices stay in `routing.json`.
   - `--hwid` replaces only the HWID in `settings.json` with a new one and keeps
     every other setting; it is the fix kvn suggests when `settings.json` has
     no `hwid`. Subscriptions that send the HWID see a new device. On a
     `profiles.json` from kvn 0.36 or older without a HWID, it moves the
     settings to `settings.json` with the new HWID.
-  - `--routing` resets `routing.json` to Global, the modes of the listed
+  - `--routing` resets `routing.json` to Global, Bypass for the listed
     countries — `ru`, `cn`, `ir`, or `global` for Global alone — and only the
-    rule-sets those modes use, as a comma-separated list or a repeated flag. Custom modes, rules
+    rule-sets those modes use, as a comma-separated list or a repeated flag. Custom DNS settings, modes, rules
     and rule-sets and the modes of other countries are removed, and a broken
     file is reset the same way. Steam and Telegram overrides from kvn 0.35 that
     have not moved into `routing.json` yet are dropped from `settings.json`.

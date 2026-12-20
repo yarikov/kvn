@@ -240,7 +240,7 @@ mod tests {
     fn only_a_card_that_reports_an_integration_is_probed() {
         for overlay in [
             Overlay::Onboarding(OnboardingStep::Doctor),
-            Overlay::DnsSettings,
+            Overlay::SettingsMenu(crate::app::model::SettingsMenuPage::Interface),
             Overlay::None,
         ] {
             let mut model = model_with_profiles(vec![]);
@@ -277,13 +277,16 @@ mod tests {
     #[test]
     fn resume_opens_the_stored_card_only_on_a_free_screen() {
         let mut model = tour_at(OnboardingStep::Profiles);
-        model.overlay = Overlay::DnsSettings;
+        model.overlay = Overlay::SettingsMenu(crate::app::model::SettingsMenuPage::Interface);
 
         let effects = crate::app::update::key::ipc::handle_ipc_command(
             &mut model,
             crate::app::msg::IpcCommand::CheckOnboarding,
         );
-        assert_eq!(model.overlay, Overlay::DnsSettings);
+        assert_eq!(
+            model.overlay,
+            Overlay::SettingsMenu(crate::app::model::SettingsMenuPage::Interface)
+        );
         assert!(effects.contains(&Effect::BroadcastState));
 
         model.overlay = Overlay::None;

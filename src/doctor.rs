@@ -391,11 +391,6 @@ fn routing_problem_message(contents: &str, path: &Path, problem: RoutingProblem)
 }
 
 fn check_rule_order(config: &Config, routing: &RoutingConfig) -> Option<Check> {
-    let profile = config
-        .settings
-        .last_connected_profile
-        .and_then(|id| config.profiles.iter().find(|profile| profile.id == id))
-        .or(config.profiles.first())?;
     let states = if crate::paths::geo_dir().is_dir() {
         crate::geo::GeoManager::new()
             .ok()?
@@ -406,12 +401,8 @@ fn check_rule_order(config: &Config, routing: &RoutingConfig) -> Option<Check> {
     } else {
         Default::default()
     };
-    let warning = crate::singbox::config::rule_order_dns_warning(
-        profile,
-        &config.settings,
-        routing,
-        &states,
-    )?;
+    let warning =
+        crate::singbox::config::rule_order_dns_warning(&config.settings, routing, &states)?;
     Some(Check::warning(
         warning,
         "Move the rule above the IP rule in routing.json.",
@@ -1210,8 +1201,14 @@ mod tests {
                 crate::test_helpers::TEST_UUID.into(),
             ));
         config.settings.geo_routing.set_mode("only_ru");
-        config.settings.dns.fakeip_enabled = true;
-        let mut routing = crate::config::routing::RoutingConfig::default();
+        let mut routing = crate::test_helpers::migrated_routing();
+        routing
+            .modes
+            .iter_mut()
+            .find(|mode| mode.id == "only_ru")
+            .unwrap()
+            .dns
+            .fakeip_enabled = true;
         routing
             .modes
             .iter_mut()

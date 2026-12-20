@@ -170,11 +170,14 @@ mod tests {
     #[test]
     fn dismiss_command_leaves_other_overlays_open() {
         let mut model = crate::test_helpers::model_with_profiles(vec![]);
-        model.overlay = Overlay::DnsSettings;
+        model.overlay = Overlay::SettingsMenu(crate::app::model::SettingsMenuPage::Interface);
 
         let effects = handle_ipc_command(&mut model, IpcCommand::DismissSupportPrompt);
 
-        assert_eq!(model.overlay, Overlay::DnsSettings);
+        assert_eq!(
+            model.overlay,
+            Overlay::SettingsMenu(crate::app::model::SettingsMenuPage::Interface)
+        );
         assert!(model.support_prompt.dismissed);
         assert!(matches!(
             effects[0],

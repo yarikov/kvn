@@ -370,9 +370,6 @@ pub(crate) fn build_snapshot(
         selected: model.selected,
         routing_selected: model.routing_selected,
         geo_region_selected: model.geo_region_selected,
-        dns_selected: model.dns_selected,
-        dns_preset_draft: model.dns_preset_draft.clone(),
-        dns_fakeip_draft: model.dns_fakeip_draft,
         theme_draft: model.theme_draft.clone(),
         onboarding_awaiting: model.onboarding.awaiting,
         onboarding_omarchy: model.onboarding.include_omarchy_card,
@@ -675,11 +672,14 @@ mod tests {
         let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
         crate::paths::ensure_config_dirs().unwrap();
         let routing_path = crate::paths::routing_path().unwrap();
-        let base = RoutingConfig::default();
+        let mut base = RoutingConfig::with_region_modes(&[crate::config::profile::GeoRegion::Ru]);
+        base.modes[1].rules = serde_json::from_value(serde_json::json!([{"domain":"example.com","route":"direct"},{"ip":"private","route":"direct"}])).unwrap();
         std::fs::write(&routing_path, serde_json::to_string_pretty(&base).unwrap()).unwrap();
         let mut edited = base.clone();
-        edited.modes.retain(|mode| mode.id != "only_ir");
-        let mut model = Model::test_new(Default::default());
+        edited.modes[1].dns.proxy = "quad9_doh".into();
+        edited.modes[1].rules.swap(0, 1);
+        let mut model = Model::test_new(crate::config::profile::Config::for_first_run());
+        model.routing = base.clone();
         let (tx, rx) = channel();
         let server = IpcServer::bind(tx.clone()).unwrap();
         let worker = thread::spawn(move || {
@@ -705,16 +705,19 @@ mod tests {
         };
 
         let response = request(IpcCommand::ApplyEditedRouting {
+            selected_mode: Some("bypass_ru".into()),
             base: RoutingEditBase::Parsed(Box::new(base)),
             edited: Box::new(edited.clone()),
         });
 
-        assert!(matches!(
-            response.routing_edit_result,
-            Some(RoutingEditResult::Saved)
-        ));
+        assert!(
+            matches!(response.routing_edit_result, Some(RoutingEditResult::Saved)),
+            "{:?}",
+            response.routing_edit_result
+        );
         assert!(response.profiles_edit_result.is_none());
         assert_eq!(response.routing, edited);
+        assert_eq!(response.settings.geo_routing.mode, "bypass_ru");
         assert!(request(IpcCommand::Attach).routing_edit_result.is_none());
         client.send(&IpcCommand::Quit).unwrap();
         worker.join().unwrap();

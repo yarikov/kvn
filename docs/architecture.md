@@ -299,13 +299,16 @@ To connect, kvn takes these steps.
    profile and settings. It is pure: whether geo files exist is passed in.
 2. The config is written atomically with mode `0600` to
    `$XDG_RUNTIME_DIR/kvn/sing-box.json`.
-3. `sing-box check` validates it. A rejected config never starts.
+3. `sing-box check` validates the config. For a profile with a hostname,
+   a temporary sing-box process then resolves it using only the selected
+   Bootstrap chain. A failed lookup stops the attempt before TUN startup.
 4. `sing-box run` is spawned. If it exits immediately, its stderr is shown to
    the user. If the Clash API port was taken in the meantime, the start is
    retried with a new port, up to three times.
 
 The generated config carries the routing mode (a mode of `routing.json`, such
-as Global, Bypass RU or Only RU), the DNS preset and the fwmark that
+as Global, Bypass RU or Only RU), the mode's Proxy, Direct and Bootstrap DNS
+settings and the fwmark that
 lets sing-box's own packets pass the kill switch. What goes through the tunnel
 in each mode is described in [What kvn protects](privacy.md). The settings
 are described in the [configuration guide](configuration.md).
@@ -313,7 +316,7 @@ are described in the [configuration guide](configuration.md).
 ## Configuration and state
 
 - **`profiles.json`** holds profiles and subscriptions, **`settings.json`**
-  the settings, and **`routing.json`** the rule-sets and modes. Each carries
+  the settings, and **`routing.json`** the rule-sets, modes and DNS presets. Each carries
   its own `schema_version` and is saved, merged and validated on its own: a
   settings change never rewrites `profiles.json`, and a subscription update
   never rewrites `settings.json`. Loading runs the ordered schema migrations

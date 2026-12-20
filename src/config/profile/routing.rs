@@ -14,11 +14,11 @@ use crate::config::routing::{GLOBAL_MODE_ID, RoutingConfig};
 pub enum GeoRegion {
     /// Only the Global mode, which sends everything through the tunnel.
     Global,
-    /// Russia: the Bypass RU and Only RU modes.
+    /// Russia: the Bypass RU mode.
     Ru,
-    /// China: the Bypass CN and Only CN modes.
+    /// China: the Bypass CN mode.
     Cn,
-    /// Iran: the Bypass IR and Only IR modes.
+    /// Iran: the Bypass IR mode.
     Ir,
 }
 
@@ -180,7 +180,7 @@ mod tests {
     fn a_mode_missing_from_routing_json_reads_as_global() {
         let mut routing = GeoRouting::default();
         routing.set_mode("only_ru");
-        let mut config = RoutingConfig::default();
+        let mut config = crate::test_helpers::migrated_routing();
         assert_eq!(routing.mode(&config), "only_ru");
 
         config.modes.retain(|mode| mode.id != "only_ru");

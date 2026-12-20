@@ -18,10 +18,9 @@ mod tls;
 
 pub use diagnostic::ConfigDiagnostic;
 pub(crate) use diagnostic::into_result;
-#[cfg(test)]
-pub use dns::CustomDnsPreset;
-pub(crate) use dns::is_ip_prefix;
 pub use dns::{ActiveDns, DnsConfig, DnsPreset, DnsRule, DnsServer, FakeIpServer};
+pub use dns::{CustomDnsPreset, FakeIpRanges};
+pub(crate) use dns::{is_ip_prefix, preset_diagnostics};
 pub use entry::Profile;
 pub(crate) use json_schema::schema_diagnostics_against;
 pub use json_schema::{

@@ -327,3 +327,14 @@ pub fn vmess_b64_link(body: &serde_json::Value) -> String {
         base64::engine::general_purpose::STANDARD.encode(body.to_string())
     )
 }
+
+pub fn migrated_routing() -> crate::config::routing::RoutingConfig {
+    use crate::config::profile::{GeoRegion, GeoRouting};
+    crate::config::routing::RoutingConfig::previous_defaults(&GeoRouting {
+        legacy_selected_region_modes: GeoRegion::ALL
+            .into_iter()
+            .map(|region| (region, "global".into()))
+            .collect(),
+        ..Default::default()
+    })
+}

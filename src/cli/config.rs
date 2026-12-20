@@ -25,7 +25,7 @@ pub(super) enum ConfigCommand {
         #[arg(long)]
         profiles: bool,
 
-        /// Reset settings.json: theme, DNS, kill switch, routing mode, update schedules and the HWID.
+        /// Reset settings.json: theme, kill switch, routing mode, update schedules and the HWID.
         #[arg(long)]
         settings: bool,
 
@@ -33,7 +33,7 @@ pub(super) enum ConfigCommand {
         #[arg(long)]
         hwid: bool,
 
-        /// Reset routing.json to Global and the modes of these countries (comma-separated or repeated).
+        /// Reset routing.json, including DNS, to Global and Bypass for these countries (comma-separated or repeated).
         #[arg(long, value_name = "REGION", value_delimiter = ',')]
         routing: Vec<GeoRegion>,
 
@@ -383,7 +383,7 @@ fn ask_reset<R: BufRead, W: Write>(
     let settings = confirm(
         input,
         output,
-        "Reset settings.json (theme, DNS, kill switch, routing mode and update schedules)?",
+        "Reset settings.json (theme, kill switch, routing mode and update schedules)?",
     )?;
     let requested = Requested {
         profiles,
@@ -400,7 +400,7 @@ fn ask_reset<R: BufRead, W: Write>(
     let regions = if confirm(
         input,
         output,
-        "Reset routing.json (routing modes, rules and rule-sets)?",
+        "Reset routing.json (routing modes, DNS, rules and rule-sets)?",
     )? {
         match ask_regions(input, output, current_regions)? {
             Some(regions) => regions,
@@ -443,11 +443,6 @@ fn ask_regions<R: BufRead, W: Write>(
 }
 
 fn prepare(paths: &ConfigPaths, change: Change) -> Result<Prepared> {
-    let routing = match &change.routing {
-        Some(RoutingSource::Regions(regions)) => Some(RoutingConfig::with_region_modes(regions)),
-        Some(RoutingSource::File(file)) => Some(read_routing_file(file, &paths.routing)?),
-        None => None,
-    };
     let profiles = match &change.profiles {
         Some(Source::FirstRun) => Some(ProfilesDocument::default()),
         Some(Source::File(file)) => Some(read_profiles_file(file, &paths.files.profiles)?),
@@ -460,6 +455,19 @@ fn prepare(paths: &ConfigPaths, change: Change) -> Result<Prepared> {
             Some(crate::config::current_settings_with_new_hwid(&paths.files)?)
         }
         None if change.routing.is_some() => Some(current_settings(&paths.files)?),
+        None => None,
+    };
+    let routing = match &change.routing {
+        Some(RoutingSource::Regions(regions)) => Some(RoutingConfig::with_region_modes(regions)),
+        Some(RoutingSource::File(file)) => Some(read_routing_file(
+            file,
+            &paths.routing,
+            settings.as_ref().context("missing settings")?,
+        )?),
+        None if settings.is_some() => crate::config::dns_migration::routing_before_settings_change(
+            &paths.files,
+            settings.as_ref().unwrap(),
+        )?,
         None => None,
     };
     let mut prepared = Prepared {
@@ -547,9 +555,15 @@ fn read_settings_file(file: &Path, target: &Path) -> Result<SettingsDocument> {
     })
 }
 
-fn read_routing_file(file: &Path, target: &Path) -> Result<RoutingConfig> {
+fn read_routing_file(
+    file: &Path,
+    target: &Path,
+    settings: &SettingsDocument,
+) -> Result<RoutingConfig> {
     ensure_not_target(file, target, "routing.json")?;
-    let routing = crate::config::routing::load_routing_for_recovery(file)
+    let text = std::fs::read_to_string(file)?;
+    let routing = crate::config::routing::check_with_dns(&text, &settings.settings.legacy_dns)
+        .map_err(|error| error.into_error(file))
         .with_context(|| format!("failed to load recovery file {}", file.display()))?;
     Ok(RoutingConfig {
         json_schema: None,
@@ -612,7 +626,7 @@ fn kept_modes(regions: &[GeoRegion]) -> String {
     if countries.is_empty() {
         "only Global".to_string()
     } else {
-        format!("Global and the modes of {}", countries.join(", "))
+        format!("Global and Bypass for {}", countries.join(", "))
     }
 }
 
@@ -671,7 +685,7 @@ fn reset_warning(prepared: &Prepared, recovery_dir: &Path) -> Vec<String> {
     }
     if let Some(RoutingSource::Regions(regions)) = &prepared.change.routing {
         lines.push(format!(
-            "routing.json: custom modes, rules and rule-sets and the modes of other countries are removed; it keeps {}.",
+            "routing.json: custom modes, DNS presets, rules and rule-sets are removed. It keeps {}.",
             kept_modes(regions)
         ));
     }
@@ -739,6 +753,11 @@ fn report_lines(prepared: &Prepared, applied: &Applied, paths: &ConfigPaths) -> 
             RoutingSource::File(file) => format!("Recovered routing.json from {}", file.display()),
         };
         lines.push(written + &archived_suffix(&applied.routing_archive));
+    } else if prepared.routing.is_some() {
+        lines.push(
+            format!("Migrated DNS into {}", paths.routing.display())
+                + &archived_suffix(&applied.routing_archive),
+        );
     }
     match &prepared.mode {
         ModeOutcome::Switched(mode) => lines.push(format!(
@@ -1135,6 +1154,25 @@ mod tests {
     }
 
     #[test]
+    fn resetting_settings_before_first_start_transfers_the_old_dns_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(&dir);
+        let mut settings =
+            serde_json::to_value(settings_with("global", false).settings_document()).unwrap();
+        settings["schema_version"] = 1.into();
+        settings["dns"] = serde_json::json!({"current_preset":"system_local"});
+        fs::write(&paths.files.settings, settings.to_string()).unwrap();
+        let change = Change::reset(req(false, true), &[]).unwrap();
+        let prepared = prepare(&paths, change.clone()).unwrap();
+        assert!(!paths.routing.exists());
+        apply(&paths, &prepared).unwrap();
+        let saved = saved_routing(&paths);
+        assert_eq!(saved.modes[0].dns.proxy, "system_local");
+        let prepared = prepare(&paths, change).unwrap();
+        assert!(prepared.routing.is_none());
+    }
+
+    #[test]
     fn hwid_reset_replaces_only_the_hwid() {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(&dir);
@@ -1267,7 +1305,7 @@ mod tests {
 
         let warning = reset_warning(&prepared, Path::new("/recovery")).join("\n");
 
-        assert!(warning.contains("it keeps Global and the modes of RU."));
+        assert!(warning.contains("It keeps Global and Bypass for RU."));
         assert!(warning.contains("`bypass_cn` will no longer exist"));
         assert!(warning.contains("Steam and Telegram overrides"));
         assert!(warning.contains("in /recovery"));
@@ -1298,7 +1336,7 @@ mod tests {
 
         let report = report_lines(&prepared, &applied, &paths).join("\n");
 
-        assert!(report.contains("Created routing.json with Global and the modes of RU, CN"));
+        assert!(report.contains("Created routing.json with Global and Bypass for RU, CN"));
         assert!(report.contains("previous file archived at"));
         assert!(report.contains("Routing mode Bypass RU kept"));
     }

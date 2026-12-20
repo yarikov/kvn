@@ -77,9 +77,18 @@ pub(super) fn execute_daemon_effect(
                 config_io::commit_edited(tx, model, shared, file, base, edited, reply_requested);
             return Some(EditReply::Config { file, result });
         }
-        Effect::CommitEditedRouting { base, edited } => {
+        Effect::CommitEditedRouting {
+            base,
+            edited,
+            selected_mode,
+        } => {
             return Some(EditReply::Routing(config_io::commit_edited_routing(
-                tx, model, shared, base, edited,
+                tx,
+                model,
+                shared,
+                base,
+                edited,
+                selected_mode,
             )));
         }
         Effect::ReloadConfig => {

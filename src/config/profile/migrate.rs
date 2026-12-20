@@ -83,12 +83,12 @@ impl Config {
         if let Some(legacy) = self.settings.legacy_dns_strategy.take()
             && self
                 .settings
-                .dns
+                .legacy_dns
                 .legacy_strategy
                 .as_ref()
                 .is_none_or(|strategy| *strategy == DnsStrategy::default())
         {
-            self.settings.dns.legacy_strategy = Some(legacy);
+            self.settings.legacy_dns.legacy_strategy = Some(legacy);
         }
     }
 
@@ -136,23 +136,23 @@ impl Config {
     }
 
     fn migrate_v5_to_v6(&mut self) {
-        self.settings.dns.migrate_legacy_servers();
-        self.settings.dns.legacy_strategy =
-            self.settings
-                .dns
-                .legacy_strategy
-                .as_ref()
-                .map(|strategy| match strategy {
-                    DnsStrategy::PreferIpv4 | DnsStrategy::PreferIpv6 => DnsStrategy::PreferIpv4,
-                    DnsStrategy::OnlyIpv4 | DnsStrategy::OnlyIpv6 => DnsStrategy::OnlyIpv4,
-                });
+        self.settings.legacy_dns.migrate_legacy_servers();
+        self.settings.legacy_dns.legacy_strategy = self
+            .settings
+            .legacy_dns
+            .legacy_strategy
+            .as_ref()
+            .map(|strategy| match strategy {
+                DnsStrategy::PreferIpv4 | DnsStrategy::PreferIpv6 => DnsStrategy::PreferIpv4,
+                DnsStrategy::OnlyIpv4 | DnsStrategy::OnlyIpv6 => DnsStrategy::OnlyIpv4,
+            });
         self.move_flat_vless_transports();
         self.move_websocket_path_early_data();
     }
 
     fn migrate_v6_to_v7(&mut self) {
         self.settings.legacy_dns_strategy = None;
-        self.settings.dns.legacy_strategy = None;
+        self.settings.legacy_dns.legacy_strategy = None;
     }
 
     fn migrate_v7_to_v8(&mut self) {
@@ -266,11 +266,11 @@ mod tests {
             ..Config::default()
         };
         cfg.settings.legacy_dns_strategy = Some(DnsStrategy::OnlyIpv4);
-        cfg.settings.dns.legacy_strategy = None;
+        cfg.settings.legacy_dns.legacy_strategy = None;
         cfg.migrate_to(1).unwrap();
         assert_eq!(cfg.schema_version, 1);
         assert_eq!(
-            cfg.settings.dns.legacy_strategy,
+            cfg.settings.legacy_dns.legacy_strategy,
             Some(DnsStrategy::OnlyIpv4)
         );
         assert!(cfg.settings.legacy_dns_strategy.is_none());
@@ -288,10 +288,14 @@ mod tests {
                 schema_version: 5,
                 ..Config::default()
             };
-            cfg.settings.dns.legacy_strategy = Some(before.clone());
+            cfg.settings.legacy_dns.legacy_strategy = Some(before.clone());
             cfg.migrate_to(6).unwrap();
             assert_eq!(cfg.schema_version, 6);
-            assert_eq!(cfg.settings.dns.legacy_strategy, Some(after), "{before:?}");
+            assert_eq!(
+                cfg.settings.legacy_dns.legacy_strategy,
+                Some(after),
+                "{before:?}"
+            );
 
             let once = cfg.clone();
             cfg.migrate_to(6).unwrap();
@@ -362,11 +366,11 @@ mod tests {
             schema_version: 0,
             ..Config::default()
         };
-        cfg.settings.dns.legacy_strategy = Some(DnsStrategy::OnlyIpv4);
+        cfg.settings.legacy_dns.legacy_strategy = Some(DnsStrategy::OnlyIpv4);
         cfg.settings.legacy_dns_strategy = Some(DnsStrategy::default());
         cfg.migrate_to(1).unwrap();
         assert_eq!(
-            cfg.settings.dns.legacy_strategy,
+            cfg.settings.legacy_dns.legacy_strategy,
             Some(DnsStrategy::OnlyIpv4)
         );
     }
@@ -378,10 +382,10 @@ mod tests {
             ..Config::default()
         };
         cfg.settings.legacy_dns_strategy = Some(DnsStrategy::OnlyIpv6);
-        cfg.settings.dns.legacy_strategy = Some(DnsStrategy::OnlyIpv4);
+        cfg.settings.legacy_dns.legacy_strategy = Some(DnsStrategy::OnlyIpv4);
         cfg.migrate().unwrap();
         assert_eq!(
-            cfg.settings.dns.legacy_strategy,
+            cfg.settings.legacy_dns.legacy_strategy,
             Some(DnsStrategy::OnlyIpv4)
         );
     }
@@ -398,8 +402,8 @@ mod tests {
         cfg.migrate_to(1).unwrap();
         assert_eq!(cfg.schema_version, after_first.schema_version);
         assert_eq!(
-            cfg.settings.dns.legacy_strategy,
-            after_first.settings.dns.legacy_strategy
+            cfg.settings.legacy_dns.legacy_strategy,
+            after_first.settings.legacy_dns.legacy_strategy
         );
     }
 
@@ -527,7 +531,7 @@ mod tests {
 
             assert_eq!(cfg.schema_version, 7);
             assert!(cfg.settings.legacy_dns_strategy.is_none(), "{strategy}");
-            assert_eq!(cfg.settings.dns, DnsConfig::default(), "{strategy}");
+            assert_eq!(cfg.settings.legacy_dns, DnsConfig::default(), "{strategy}");
             let saved = serde_json::to_value(&cfg).unwrap();
             assert!(saved["settings"].get("dns_strategy").is_none());
             assert!(saved["settings"]["dns"].get("strategy").is_none());
@@ -620,7 +624,7 @@ mod tests {
         cfg.migrate().unwrap();
         assert_eq!(cfg.schema_version, CURRENT_SCHEMA_VERSION);
         assert!(cfg.settings.legacy_dns_strategy.is_none());
-        assert!(cfg.settings.dns.legacy_strategy.is_none());
+        assert!(cfg.settings.legacy_dns.legacy_strategy.is_none());
         assert!(cfg.settings.allow_insecure_http_subscriptions);
         let vc = vless_cfg(&cfg.profiles[0]);
         assert_eq!(vc.tls.utls_fingerprint.as_deref(), Some("chrome"));

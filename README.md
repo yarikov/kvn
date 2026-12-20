@@ -41,7 +41,7 @@ Keyboard-first TUI for managing VPN connections. It provides a fast, minimal int
 - **Profiles & subscriptions** — manage profiles and keep subscriptions automatically up to date
 - **Geo routing** — choose country-based routing modes
 - **Kill switch** — block outbound traffic if the VPN connection drops
-- **DNS presets** — built-in Cloudflare and Quad9 DoH, Google DoT, and system resolver presets, custom presets with per-domain rules, and fake-IP
+- **DNS per routing mode** — choose separate resolvers for VPN sites, direct sites and connection setup, with custom presets and optional Fake-IP
 - **Auto-connect & resume** — restore the last connection on startup and after system resume
 - **Persistent daemon** — keep the VPN and background services running after detaching the TUI
 - **Live insights** — traffic rates, totals, active connections, and combined logs
@@ -284,9 +284,8 @@ detected problems.
 | `Space` | Open or close settings |
 | `Space e` | Open `settings.json` in `$VISUAL` or `$EDITOR` |
 | `Space c` | Connection settings |
-| `Space d` | DNS settings |
 | `Space i` | Interface settings |
-| `Space r` | Routing settings |
+| `Space r` | Routing mode, DNS, Fake-IP and rules. Press `e` to edit the selected field |
 
 **Dialogs**
 
@@ -313,9 +312,14 @@ their physical US key positions regardless of the active keyboard layout.
 ## Configuration
 
 Configuration is stored in `~/.config/kvn/`: profiles and subscriptions in
-`profiles.json`, settings in `settings.json`, rule-sets and modes in
+`profiles.json`, settings in `settings.json`, rule-sets, modes and DNS in
 `routing.json`. Press `e` in the Profiles list or on a Settings page to open
 the matching file in the editor.
+
+Ready-to-copy routing files are available for [Global](routing/global.json),
+[Russia](routing/ru.json), [China](routing/cn.json) and [Iran](routing/ir.json).
+Replacing the whole file replaces your own rules and DNS presets too.
+Choose the active mode with `Space r`.
 
 See the [configuration guide](docs/configuration.md) for the JSON structure,
 advanced DNS and routing, validation, migrations, and runtime file locations.

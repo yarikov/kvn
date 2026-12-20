@@ -56,7 +56,7 @@ pub(super) fn draw(
                 let command = format!("{key}  {action}");
                 let row = format!("{entry_indent}{command}");
                 let line = if index == model.settings_menu_selected {
-                    settings_full_width_line(&row, row_width, true, &model.theme)
+                    settings_full_width_line(&row, row_width, model.theme.selected())
                 } else {
                     Line::from(vec![
                         Span::raw(format!(" {}", entry_indent)),
@@ -252,6 +252,24 @@ mod tests {
     }
 
     #[test]
+    fn draw_migrated_only_dns_snapshot() {
+        let mut model = model_with_profiles(vec![]);
+        model.routing = crate::test_helpers::migrated_routing();
+        model.config.settings.geo_routing.set_mode("only_ru");
+        let mode = model
+            .routing
+            .modes
+            .iter_mut()
+            .find(|mode| mode.id == "only_ru")
+            .unwrap();
+        mode.dns.direct = "system_local".into();
+        mode.dns.fakeip_enabled = true;
+        model.overlay = Overlay::SettingsMenu(crate::app::model::SettingsMenuPage::Routing);
+        model.settings_menu_selected = 2;
+        insta::assert_snapshot!(snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS));
+    }
+
+    #[test]
     fn draw_routing_menu_moved_rule_snapshot() {
         let mut model = model_with_profiles(vec![]);
         model
@@ -264,6 +282,7 @@ mod tests {
         rules.swap(0, 1);
         model.routing_settings_draft = Some(crate::app::model::RoutingSettingsDraft {
             mode: None,
+            mode_dns: Default::default(),
             mode_rules: [(
                 "bypass_ru".to_string(),
                 crate::app::model::ModeRulesDraft { saved, rules },

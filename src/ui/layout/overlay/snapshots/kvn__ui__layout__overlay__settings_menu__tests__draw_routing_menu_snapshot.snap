@@ -13,21 +13,21 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                                                       ││                                                      │
 │                                                       ││                                                      │
 │                                                       ││                                                      │
-│                                                       ││                                                      │
-│                                                       ││                                                      │
-│                                       ┌───────────────────────────────┐                                       │
-│                                       │      Settings › Routing       │                                       │
-│                                       │                               │                                       │
-│                                       │       Mode ‹ Global ›         │                                       │
-│                                       │                               │                                       │
-│                                       │       Rules (top wins)        │                                       │
-│                                       │     final      proxy          │                                       │
-│                                       │                               │                                       │
-│                                       │ 󰌑 apply · q/󱊷 close · ⌫ back  │                                       │
-│                                       └───────────────────────────────┘                                       │
-│                                                       ││                                                      │
-│                                                       ││                                                      │
-│                                                       ││                                                      │
+│                                  ┌────────────────────────────────────────┐                                   │
+│                                  │           Settings › Routing           │                                   │
+│                                  │                                        │                                   │
+│                                  │ Mode      ‹ Global ›                   │                                   │
+│                                  │                                        │                                   │
+│                                  │                   DNS                  │                                   │
+│                                  │ Proxy     ‹ Cloudflare DoH ›           │                                   │
+│                                  │ Bootstrap ‹ Cloudflare DoH ›           │                                   │
+│                                  │ Fake-IP   ‹ off ›                      │                                   │
+│                                  │                                        │                                   │
+│                                  │            Rules (top wins)            │                                   │
+│                                  │         final      proxy               │                                   │
+│                                  │                                        │                                   │
+│                                  │      󰌑 apply · q/󱊷 close · ⌫ back      │                                   │
+│                                  └────────────────────────────────────────┘                                   │
 │                                                       ││                                                      │
 │                                                       ││                                                      │
 │                                                       ││                                                      │
@@ -36,5 +36,5 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                                                       ││                                                      │
 │                                                       ││                                                      │
 └───────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────┘
- DISCONNECTED                                                                                         DoH  Global
+ DISCONNECTED                                                                                              Global
 [113x35]

@@ -1078,15 +1078,15 @@ mod tests {
             serde_json::to_string_pretty(&crate::test_helpers::saved_config().settings_document())
                 .unwrap();
         fs::write(&path, &contents).unwrap();
-        let dns_line = contents
+        let routing_line = contents
             .lines()
-            .position(|line| line.contains("\"dns\""))
+            .position(|line| line.contains("\"geo_routing\""))
             .unwrap()
             + 1;
 
         assert_eq!(
-            find_nearest_line(&path, "/dns/fakeip_enabled"),
-            Some(dns_line)
+            find_nearest_line(&path, "/geo_routing/missing"),
+            Some(routing_line)
         );
     }
 

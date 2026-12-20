@@ -2,5 +2,5 @@
 source: src/ui/widgets.rs
 expression: buffer_to_string(&buf)
 ---
- CONNECTING                                                                                           DoH  Global
+ CONNECTING                                                                                                Global
 [113x1]

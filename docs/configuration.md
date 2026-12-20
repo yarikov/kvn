@@ -5,17 +5,16 @@
 ```text
 ~/.config/kvn/profiles.json   # profiles and subscriptions
 ~/.config/kvn/settings.json   # application settings
-~/.config/kvn/routing.json    # rule-sets and routing modes
+~/.config/kvn/routing.json    # rule-sets, routing modes and DNS
 ```
 
 This is the default location; `XDG_CONFIG_HOME` is respected when set.
-Subscription updates, imports and profile edits write only `profiles.json`;
-changes from Settings, the CLI, waybar and the Omarchy bar write only
-`settings.json`. `routing.json` is described in
-[Rule-sets and modes](#rule-sets-and-modes).
+Subscription updates, imports and profile edits write `profiles.json`.
+The active mode and update schedule live in `settings.json`. Mode definitions,
+DNS and rules live in [routing.json](#rule-sets-and-modes).
 
 Press `e` in the Profiles list to edit a private copy of `profiles.json`, or on
-a Settings page (`Space`, `Space c`, `Space d`, `Space i`) to edit a copy of
+a Settings page (`Space`, `Space c`, `Space i`) to edit a copy of
 `settings.json` at the selected setting, with `$VISUAL` or `$EDITOR`.
 VS Code, VSCodium, Cursor, Zed and Sublime Text get `--wait` unless the
 command already has `--wait` or `-w`, so kvn waits until the editor is closed.
@@ -81,8 +80,9 @@ repair screen shows the cause and Enter retries the migration.
 
 ## File structure
 
-Each file has its own schema version: `profiles.json` is at 9 and
-`settings.json` at 1. Minimal files are:
+The current schema version is 9 for `profiles.json` and 2 for both
+`settings.json` and `routing.json`. The two minimal examples below cover
+profiles and settings. See [Global](../routing/global.json) for routing.
 
 ```json
 {
@@ -94,7 +94,7 @@ Each file has its own schema version: `profiles.json` is at 9 and
 
 ```json
 {
-  "schema_version": 1
+  "schema_version": 2
 }
 ```
 
@@ -215,7 +215,6 @@ existed, gets one when its settings move to `settings.json`.
 | Field | Default | Description |
 |-------|---------|-------------|
 | `tun_interface` | `kvn0` | Name of the sing-box TUN interface; must start with `kvn` |
-| `dns` | Cloudflare DoH | DNS presets, the active preset, and fake-IP state |
 | `geo_routing` | `mode` `global`; `auto_update` every 7 days on a new installation, `off` when the field or section is absent (`I` changes it at any time) | Selected routing mode and rule-set updates |
 | `auto_connect` | `false` | Connect to `last_connected_profile` from `profiles.json` at startup |
 | `kill_switch` | `false` | Persisted kill-switch state |
@@ -269,196 +268,140 @@ logging. sing-box still uses `logs.level`.
 
 ## DNS
 
-DNS settings are organized in presets. A preset is a set of DNS servers, the
-rules that send some domains to a particular server, and the `final_server`
-that answers everything else. One preset is active at a time; choose it in
-**Settings › DNS** (`Space d`), next to the fake-IP toggle, or set
-`current_preset` directly.
+Open **Settings › Routing** (`Space r`). Use `j` and `k` to select a row,
+`h` and `l` to change it, and `e` to edit that field in `routing.json`.
+Each mode keeps its own choices. Switching modes while editing keeps each
+draft. Press `Enter` to apply the mode, DNS and rules together. Press
+`q`, `Esc` or `Backspace` to discard the drafts.
 
-kvn ships four built-in presets: `cloudflare_doh` (the default), `google_dot`,
-`quad9_doh`, and `system_local`. Write your own under `custom_presets`; they
-appear in Settings › DNS by name after the built-in ones; `e` on that page
-opens `settings.json` at `dns`. The following snippet belongs in
-`settings.json`:
+| Row | Mode field | What it handles |
+| --- | --- | --- |
+| Proxy | `dns.proxy` | Site names routed through the VPN, including lookups for blocked names |
+| Direct | `dns.direct` | Site names routed directly |
+| Bootstrap | `dns.server_resolver` | VPN hostname and any DNS lookup for ECH, directly |
+| Fake-IP | `dns.fakeip_enabled` | Synthetic addresses after explicit preset rules |
+
+Direct is hidden when no domain rule or `final` uses it. Its value is kept.
+The three preset names are required and independent, even when identical.
+This example sets a separate Bootstrap resolver for Global.
 
 ```json
 {
   "dns": {
-    "current_preset": "home",
-    "custom_presets": [
-      {
-        "name": "home",
-        "servers": [
-          { "type": "local", "tag": "local" },
-          { "type": "https", "tag": "adguard", "server": "94.140.14.14" },
-          { "type": "udp", "tag": "router", "server": "192.168.1.1" }
-        ],
-        "rules": [{ "domain_suffix": ["lan"], "server": "router" }],
-        "final_server": "adguard"
-      }
-    ],
+    "proxy": "cloudflare_doh",
+    "direct": "cloudflare_doh",
+    "server_resolver": "quad9_doh",
     "fakeip_enabled": false
   }
 }
 ```
 
-The built-in presets look like this in the same format, which makes them a
-convenient starting point for your own:
+**New installations** use Cloudflare DoH for every role in Global. Bypass
+uses Cloudflare DoH for Proxy and Bootstrap. Direct starts with Yandex DoH
+in RU, AliDNS DoH in CN and Cloudflare DoH in IR. Fake-IP starts off.
 
-```json
-[
-  {
-    "name": "cloudflare_doh",
-    "servers": [
-      { "type": "local", "tag": "local" },
-      { "type": "https", "tag": "remote", "server": "1.1.1.1", "path": "/dns-query" }
-    ],
-    "final_server": "remote"
-  },
-  {
-    "name": "google_dot",
-    "servers": [
-      { "type": "local", "tag": "local" },
-      { "type": "tls", "tag": "remote", "server": "8.8.8.8", "server_port": 853 }
-    ],
-    "final_server": "remote"
-  },
-  {
-    "name": "quad9_doh",
-    "servers": [
-      { "type": "local", "tag": "local" },
-      { "type": "https", "tag": "remote", "server": "9.9.9.9", "path": "/dns-query" }
-    ],
-    "final_server": "remote"
-  },
-  {
-    "name": "system_local",
-    "servers": [{ "type": "local", "tag": "local" }],
-    "final_server": "local"
-  }
-]
-```
+**Upgrading** preserves the old selection in all three roles of every existing
+mode, including Only and custom modes. kvn moves custom presets once, preserves
+their rules, cache flags and Fake-IP ranges, and renames a preset that would
+collide with a new built-in name. It checks both files, backs them up in
+`~/.config/kvn/recovery/`, writes `routing.json` first and then removes DNS
+from `settings.json`. On retry an already migrated routing file takes priority.
+In Only, public Proxy DNS now uses the tunnel. A domain route selects the role
+before that preset's rules run. Review [request paths](privacy.md#dns) if you
+previously used a DNS rule to override a route.
 
-Supported server types are `local`, `udp`, `tcp`, `tls`, `https`, and `quic`.
-Every type except `local` takes a `server` address and an optional
-`server_port` (the protocol's standard port when absent); `https` also takes an
-optional `path`, `/dns-query` by default.
-Within a preset, server tags must be non-empty and unique, and `final_server`
-and every rule's `server` must name one of that preset's servers. A server may
-be addressed by hostname (`"server": "dns.google"`) only when the preset also
-has a `local` server, which resolves it; servers given by IP address need no
-`local` server. Preset names must be unique and cannot reuse a built-in name.
+### Choosing providers
 
-Fake-IP applies to whichever preset is active. kvn answers IPv6 address
-lookups with no addresses, because the tunnel carries IPv4 only (see
-[what kvn protects](privacy.md#ipv4-only)).
+The following examples use DoH. Quad9 illustrates an independent Bootstrap
+choice. Choose a provider reachable from your network and VPN exit.
 
-Fake-IP answers address lookups with addresses from `fakeip_ranges`
-(`198.18.0.0/15` and `fc00::/18` unless set). A rule can send particular
-domains to it with `"server": "fakeip"`, whether or not the Fake-IP toggle is
-on; the tag `fakeip` is reserved for this and cannot name a preset's own
-server. If no active rule already targets `fakeip`, the toggle adds a
-catch-all for remaining `A` and `AAAA` queries. Both ranges must be IP
-prefixes; putting an IPv6 prefix in `inet4_range`, or the reverse, is not
-supported:
+| Mode | Proxy | Direct | Bootstrap |
+| --- | --- | --- | --- |
+| Global | Cloudflare | Hidden | Quad9 |
+| Bypass RU or custom All except RU | Cloudflare | Yandex | Quad9 |
+| Only RU with a Russian exit | Yandex | Cloudflare | Quad9 |
+| Bypass CN | Cloudflare | AliDNS | Quad9 |
+| Only CN with a Chinese exit | AliDNS | Cloudflare | Quad9 |
+| Only IR with an Iranian exit | Cloudflare if reachable through that exit | Cloudflare | Quad9 |
 
-```json
-{ "fakeip_ranges": { "inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18" } }
-```
+To create Only manually, copy a Bypass mode, give it a unique `id` and
+`name`, change its country rules to `proxy` and set `final` to `direct`.
+Keep the private network rule as appropriate. To customize All except RU,
+duplicate Bypass RU with a new id and add your exceptions above its country
+rules. Editing its DNS leaves the rules intact.
 
-Configurations from kvn versions before presets are converted when kvn first
-loads them, after a copy is saved to `~/.config/kvn/recovery/`: DNS
-servers that match a built-in preset select it, and anything else becomes a
-custom preset named `custom`, which is selected. In a current configuration
-the old `servers`, `rules` and `final_server` fields are reported as errors
-rather than ignored; move them into a custom preset.
+| Built-in id | Service | Address |
+| --- | --- | --- |
+| `cloudflare_doh` | Cloudflare DoH | `1.1.1.1` |
+| `quad9_doh` | Quad9 DoH | `9.9.9.9` |
+| `google_dot` | Google DoT | `8.8.8.8:853` |
+| `google_doh` | [Google DoH](https://developers.google.com/speed/public-dns/docs/doh) | `8.8.8.8` |
+| `yandex_doh` | [Yandex Basic](https://dns.yandex.com/) | `77.88.8.8` |
+| `alidns_doh` | [AliDNS](https://www.alidns.com/) | `223.5.5.5` |
+| `adguard_doh` | [AdGuard with ad and tracker filtering](https://adguard-dns.io/en/public-dns.html) | `94.140.14.14` |
+| `tencent_doh` | [Tencent DNSPod](https://cloud.tencent.com/document/product/302/110786) | `doh.pub` |
+| `system_local` | System local | OS resolver, always direct |
 
-DNS rules can match `domain`, `domain_suffix`, `domain_keyword`,
-`domain_regex`, or `rule_set`; each rule may also set `disable_cache`. A rule
-matches a name when any of its domain conditions does: any entry of the
-`domain*` fields or any domain rule-set such as `geosite-*`. A rule without an
-IP rule-set applies to every query type.
-`domain_regex` uses Go RE2 syntax and is checked by sing-box when connecting.
+DoH uses `/dns-query` over HTTPS with certificate checks enabled. Tencent
+uses the mode's Bootstrap resolver for `doh.pub` and cannot itself serve as
+Bootstrap. The other built-in network resolvers start from an IP address.
 
-A `rule_set` entry names one of the rule-sets kvn downloads, such as
-`geosite-category-ru` or `geoip-ru` for a region. A rule is skipped while any
-of its rule-sets is not in use, because the routing mode does not use that
-region or the file has not been downloaded yet.
+### Custom presets
 
-A rule with an IP rule-set (`geoip-*`) works in two steps, for `A` and
-`AAAA` queries only. kvn first asks the preset's `final_server`; only when
-that answer has an address in the rule-set does it send the query to the
-rule's `server`, and the program gets that server's answer. The rule's domain
-conditions decide whether the first step runs, and without them it runs for
-every name; any one IP rule-set is enough for the second step. An error,
-an empty answer or an address outside the rule-set moves the query on to the
-next rule and then to `final_server`; an error from the rule's own server is
-returned as it is. `disable_cache` applies to both steps. Names that match
-are resolved twice, and the two servers may answer differently: a name that
-your `final_server` resolves outside the region is not caught by the rule.
-[What kvn protects](privacy.md#dns) shows what each server sees.
-
-With fake-IP on and no active rule already targeting `fakeip`, kvn adds a rule
-that sends every remaining `A` and `AAAA` query to its fake-IP server, after
-the active preset's rules.
-
-In Global and Bypass modes, DNS queries to public servers go through the
-tunnel; [what kvn protects](privacy.md#dns) summarizes where every query goes.
-Servers on a local address, such as a router at `192.168.1.1` or a resolver on
-`127.0.0.1`, are always queried directly, and so is every server in Only mode.
-Names on a rule-set that is routed directly — the region's sites in Bypass, a
-service set to `direct` — are asked from a direct copy of `final_server`, so
-that a content network answers for your real location; a rule of the active
-preset for the same rule-set takes precedence.
-Profiles whose protocol cannot carry UDP (HTTP, SSH, ShadowTLS, and SOCKS
-4/4a) query a public `udp` or `quic` server directly in Global and Bypass
-modes, so its queries bypass the VPN; kvn shows a warning after connecting.
-Use an `https`, `tls` or `tcp` server with these profiles to keep DNS in the
-tunnel. kvn resolves the VPN
-server's own hostname through a direct copy of the active preset's
-`final_server`, so connecting never depends on the tunnel being up.
-
-To resolve a region's sites through a DNS service inside that region instead,
-give the preset a server for it and a rule for the region's list. The
-service's resolvers are in the region, so a content network answers for the
-region whichever way the query travels: through the tunnel in Bypass, where
-your provider does not see it, and directly in Only. The rule replaces the
-direct lookup described above, and is skipped in Global mode, where the list
-is not in use. For Russia with Yandex DNS:
+Add `dns_presets` alongside `modes` in `routing.json`. Select a preset by its
+unique name. A server tag is local to its preset.
 
 ```json
 {
-  "name": "ru-yandex",
-  "servers": [
-    { "type": "https", "tag": "remote", "server": "1.1.1.1", "path": "/dns-query" },
-    { "type": "https", "tag": "yandex", "server": "77.88.8.8", "path": "/dns-query" }
-  ],
-  "rules": [{ "rule_set": ["geosite-category-ru"], "server": "yandex" }],
-  "final_server": "remote"
+  "dns_presets": [
+    {
+      "name": "office",
+      "servers": [
+        { "type": "udp", "tag": "lan", "server": "192.168.1.1" },
+        { "type": "https", "tag": "remote", "server": "1.1.1.1" }
+      ],
+      "rules": [
+        { "domain_suffix": ["corp.example"], "server": "lan", "disable_cache": true }
+      ],
+      "final_server": "remote"
+    }
+  ]
 }
 ```
 
-The regional service sees the names of the region's sites you visit, together
-with the VPN server's address in Bypass and your own in Only.
+Server types are `local`, `udp`, `tcp`, `tls`, `https` and `quic`. Network
+servers accept `server_port`, and HTTPS accepts `path`. A hostname needs a
+`domain_resolver` naming another server in the preset. The chain must end at
+an IP or an explicit `local` server. Cycles are rejected. Bootstrap uses only
+`final_server` and its resolver chain, all directly.
+
+The first matching domain route selects the site role, otherwise `final`
+does. Its preset rules run in order. Match arrays include `domain`,
+`domain_suffix`, `domain_keyword`, `domain_regex` and `rule_set`. A rule
+requiring an unavailable rule-set is skipped. An IP rule-set first checks
+an answer from the preset's final server. A rule can explicitly select
+`fakeip` even with the general toggle off. When enabled, the general Fake-IP
+rule handles remaining A and AAAA queries before `final_server`. Optional
+`dns.fakeip_ranges` sets `inet4_range` and `inet6_range` for the whole mode.
 
 ## Geo routing
 
 Open **Settings › Routing** (`Space r`) and pick the **Mode**: the row offers
 every mode of [`routing.json`](#rule-sets-and-modes), in the file's order. The
 region you choose in the first-run tour (`ru`, `cn`, `ir` or `global`) adds
-its Bypass and Only modes to the file next to Global; `global` adds none.
+its Bypass mode alongside Global. Choosing `global` adds none. Existing Only modes are preserved.
 Bypass and Only need the country's rule-sets: without them a connection runs
 Bypass as Global and Only as Direct, downloads the files and reconnects in the
 chosen mode (see [Routing modes](privacy.md#routing-modes)).
 
-Below the Mode row the page lists the rules of the mode the row shows, as
+Below DNS the page lists the rules of the mode the row shows, as
 `routing.json` has them — the key (`rule_set`, `domain` or `ip`), its value and
 the route, top first, since the first rule that matches decides — and last the
 mode's `final`, where everything else goes. The list follows the row before you
 apply it. Move through the rules with `j`/`k`, `gg`/`G` or the mouse wheel; a
 list longer than the window scrolls, with a scrollbar on the right. `h`/`l`
 change the mode only on the Mode row, and `e` opens `routing.json` at the
-selected rule (or at the mode on the Mode row).
+selected rule, DNS field or mode.
 
 `h` / `l` (or `←` / `→`) on a rule change its route, shown between `‹ ›` like
 the Mode row, in the cycle `proxy` → `direct` → `block` → `disabled`; a
@@ -474,7 +417,7 @@ discarding the draft or in the editor.
 
 Route changes, moves and deletions are a draft, marked `*` next to the rules
 heading, kept for each mode until `Enter` writes them all to `routing.json`
-together with the Mode row; `q`, `Esc` and `Backspace` discard it. The saved
+and saves the selected mode in `settings.json`. `q`, `Esc` and `Backspace` discard it. The saved
 file applies at once, and a changed active mode reconnects. When the rules of
 an edited mode were changed in the file in the meantime, kvn opens the editor
 with the `YOUR EDIT` / `CURRENT` conflict markers, as when saving from the
@@ -509,42 +452,18 @@ even when the server reports it unchanged.
 
 ### Rule-sets and modes
 
-Rule-sets and routing modes are declared in `~/.config/kvn/routing.json`,
-next to — not inside — `profiles.json`. kvn creates the file the first time it
-starts, with the Global mode plus the modes of the regions you have used and
-only the rule-sets those modes use; from then on the file is yours, and kvn
-adds to it only the modes and rule-sets of the region you choose in the
-first-run tour, when they are missing:
+The install and reset templates are complete files. Copy one to
+`~/.config/kvn/routing.json` and select the active mode in **Settings › Routing**.
 
-```json
-{
-  "schema_version": 1,
-  "rule_sets": {
-    "geoip-ru": {
-      "kind": "geoip",
-      "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs"
-    },
-    "geosite-category-ru": {
-      "kind": "geosite",
-      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs"
-    }
-  },
-  "modes": [
-    { "id": "global", "name": "Global", "final": "proxy", "rules": [] },
-    {
-      "id": "bypass_ru",
-      "name": "Bypass RU",
-      "final": "proxy",
-      "rules": [
-        { "ip": "private", "route": "direct" },
-        { "domain": "corp.example", "route": "direct" },
-        { "rule_set": "geosite-category-ru", "route": "direct", "required": true },
-        { "rule_set": "geoip-ru", "route": "direct", "required": true }
-      ]
-    }
-  ]
-}
-```
+- [Global](../routing/global.json)
+- [Global and Bypass RU](../routing/ru.json)
+- [Global and Bypass CN](../routing/cn.json)
+- [Global and Bypass IR](../routing/ir.json)
+
+**Replacing the entire file removes your custom modes, rules and DNS presets.**
+To keep them, merge only the missing entries. Adding a region in the first-run
+tour preserves existing modes and rule-set sources. Each mode needs its own
+[DNS block](#dns).
 
 `rule_sets`:
 
@@ -577,7 +496,7 @@ first-run tour, when they are missing:
   - `domain` — a domain and all its subdomains: `example.com` matches
     `example.com` and `www.example.com`, not `badexample.com`;
   - `ip` — an IP address, a CIDR network such as `10.0.0.0/8`, or `private`
-    for private networks (LAN, loopback). The Bypass and Only modes kvn writes
+    for private networks (LAN, loopback). The bundled Bypass modes
     start with `{ "ip": "private", "route": "direct" }`; move it or remove it
     to route a local network through the tunnel. `private` matches a connection
     made to a private address, not a name that resolves to one.
@@ -596,12 +515,10 @@ first-run tour, when they are missing:
   mode in the file uses is downloaded, so switching between them needs no
   download.
 
-To check an `ip` rule or an IP rule-set against a name, kvn looks the name up
-first, and every rule below uses that address — the VPN server too receives the
-address, not the name. With fake-IP on and DNS that does not use the tunnel
-(Only mode, a local server), a name sent through the tunnel by a rule below an
-IP rule is therefore looked up past the VPN. kvn warns about it when it
-connects and in `kvn doctor`; move such rules above the first IP rule.
+When Fake-IP requires a real address for an IP rule, sing-box uses the
+resolver for the mode's `final`. A later direct domain match can trigger a
+second lookup via Direct. Put proxy domain rules above IP rules in a mode
+with `final: direct` to avoid an initial direct query.
 
 A rule-set that is not required and has no file yet is named in the status
 line when a connection comes up (`Not routed until downloaded: …`); kvn
@@ -623,7 +540,7 @@ connections and reconnects are refused.
 
 Press `e` in **Settings › Routing** (`Space r e`) to edit `routing.json` the
 same way as `profiles.json` and `settings.json`: kvn opens a copy of the file in `$VISUAL` or
-`$EDITOR` at the mode shown in the Mode row, or at the rule selected below it,
+`$EDITOR` at the selected mode, DNS field or rule,
 checks it when the editor exits, lists every problem with its line, and offers
 to reopen it. The copy carries a
 `"$schema"` reference to `$XDG_RUNTIME_DIR/kvn/routing.schema.json`, which is
@@ -642,7 +559,7 @@ changed the file in the meantime, and keeps the broken version in
 
 To start over, `kvn config reset --routing ru` (any list of `ru`, `cn`, `ir`,
 `global`) rebuilds `routing.json` the way a fresh install creates it: Global,
-the modes of the listed countries, and only the rule-sets those modes use. Custom modes,
+Bypass for each listed country, and the rule-sets those modes use. Custom modes, DNS presets,
 rules and rule-sets go, and so do the modes of other countries and Steam and
 Telegram overrides not moved into the file yet; a broken file is replaced the
 same way. A selected mode the new file lacks switches to Global. The previous
@@ -704,7 +621,7 @@ other file keeps working. A `profiles.json` that cannot be read at all also
 blocks settings while `settings.json` does not exist yet, because an older
 `profiles.json` may still hold them.
 
-Both files need `schema_version`; a file without it is reported as invalid and
+All three files need `schema_version`; a file without it is reported as invalid and
 left untouched. A configuration with an older `schema_version` is migrated automatically when
 kvn loads it, after a copy is saved to `~/.config/kvn/recovery/`. A
 `profiles.json` written by kvn 0.36 or older still holds the settings: kvn
@@ -730,7 +647,7 @@ while an older daemon is running.
 | Geo rule-sets | `$XDG_STATE_HOME/kvn/geo/` |
 | Application log | `$XDG_STATE_HOME/kvn/logs/app.log` |
 | sing-box log | `$XDG_STATE_HOME/kvn/logs/sing-box.log` |
-| Recovery copies | `~/.config/kvn/recovery/profiles.json.<kind>-*`, three per kind: `before-migration` (schema migration), `invalid` (archived by `kvn config reset`/`recover`), `conflict` and `conflict-invalid` (editor copies kvn preserved); `settings.json.<kind>-*` with `invalid` (archived by `kvn config reset`/`recover`, or replaced when settings move out of an older `profiles.json`), `conflict` and `conflict-invalid`; `routing.json.invalid-*` (a broken `routing.json` replaced from the editor, or the file archived by `kvn config reset`/`recover`) and `routing.json.conflict-invalid-*` (unfinished `routing.json` edits), three each |
+| Recovery copies | `~/.config/kvn/recovery/profiles.json.<kind>-*`, three per kind: `before-migration` (schema migration), `invalid` (archived by `kvn config reset`/`recover`), `conflict` and `conflict-invalid` (editor copies kvn preserved); `settings.json.<kind>-*` with `before-migration` (DNS migration), `invalid` (archived by `kvn config reset`/`recover`, or replaced when settings move out of an older `profiles.json`), `conflict` and `conflict-invalid`; `routing.json.before-migration-*` (DNS migration), `routing.json.invalid-*` (a broken `routing.json` replaced from the editor, or the file archived by `kvn config reset`/`recover`) and `routing.json.conflict-invalid-*` (unfinished `routing.json` edits), three each |
 | First-run tour progress | `$XDG_STATE_HOME/kvn/onboarding.json` |
 | Support prompt schedule | `$XDG_STATE_HOME/kvn/support-prompt.json` |
 | sing-box cache (fake-IP map) | `$XDG_STATE_HOME/kvn/sing-box-cache.db` |

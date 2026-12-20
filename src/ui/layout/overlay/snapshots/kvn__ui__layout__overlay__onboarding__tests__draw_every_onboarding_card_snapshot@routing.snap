@@ -21,8 +21,8 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                           │                                                      │                            │
 │                           │ Global routes all traffic through the VPN.           │                            │
 │                           │                                                      │                            │
-│                           │ Bypass RU keeps RU traffic outside the VPN, while    │                            │
-│                           │ Only RU routes only RU traffic through it.           │                            │
+│                           │ Bypass RU sends RU traffic directly and other        │                            │
+│                           │ traffic through the VPN.                             │                            │
 │                           │                                                      │                            │
 │                           │                    󰌑 choose a mode                   │                            │
 │                           └──────────────────────────────────────────────────────┘                            │
@@ -36,5 +36,5 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                                                       ││                                                      │
 │                                                       ││                                                      │
 └───────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────┘
- DISCONNECTED                                                                        DoH  Global    (off) never 
+ DISCONNECTED                                                                             Global    (off) never 
 [113x35]

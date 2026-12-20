@@ -17,5 +17,5 @@ expression: "snapshot_terminal(&model, TWO_PANE_MIN_WIDTH, 16)"
 │                                           ││                                           │
 │                                           ││                                           │
 └───────────────────────────────────────────┘└───────────────────────────────────────────┘
- DISCONNECTED                                                                  DoH  Global
+ DISCONNECTED                                                                       Global
 [90x16]

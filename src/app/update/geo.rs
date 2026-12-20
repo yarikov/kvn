@@ -651,6 +651,7 @@ mod tests {
         model
             .routing
             .add_region_modes(crate::config::profile::GeoRegion::Ru);
+        model.routing = crate::test_helpers::migrated_routing();
         model.config.settings.geo_routing.set_mode("only_ru");
         model.connection = ConnectionState::ConnectPending;
         update(

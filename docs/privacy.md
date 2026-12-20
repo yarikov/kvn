@@ -17,8 +17,8 @@ the tunnel, which deliberately does not, and what the network can still see.
 
 The routing mode decides which traffic uses the tunnel. Change it in
 **Settings › Routing** (`Space r`): the **Mode** row offers every mode of
-`routing.json`. The first-run tour adds Bypass and Only of the country you
-choose next to Global.
+`routing.json`. The first-run tour adds Bypass for the country you choose.
+Only remains available in migrated or manually created modes.
 
 | Mode | Through the VPN | Directly, past the VPN |
 |------|-----------------|------------------------|
@@ -29,9 +29,8 @@ choose next to Global.
 A connection belongs to the region when its site name is on the region's list
 or its address is in the region's address list. kvn reads the name from the
 connection itself, so this works with fake-IP on or off; a site matched by
-neither uses the tunnel in Bypass and goes directly in Only. To compare an
-address with the list, kvn may look the name up again through your main DNS
-server, along the same path as your other DNS questions.
+neither uses the tunnel in Bypass and goes directly in Only. An IP-based match can require
+an additional lookup, described [below](#dns).
 
 The region's lists are files kvn downloads. Bypass and Only never run without
 them. Until they are on disk, a connection starts without the missing lists —
@@ -73,93 +72,67 @@ where it goes, exactly as it would without a VPN. Bypass and Only exist for
 that purpose: Bypass keeps domestic sites fast and reachable, and Only reaches
 services that refuse foreign IP addresses while everything else stays direct.
 
-
 ## DNS
 
-Before opening a site, your computer asks a DNS server for its address. These
-questions name every site you visit, so where they go matters as much as the
-traffic itself.
+Open **Settings › Routing** (`Space r`) to see the three DNS choices of
+the selected mode. A provider sees each name it resolves and the source
+address of the DNS connection. Choosing the same provider twice can let it
+see both your public IP and the VPN exit address.
 
-kvn answers DNS questions itself and forwards them to the servers of the
-selected DNS preset (see the [configuration guide](configuration.md#dns)):
+| Role | Names sent to it | Source IP normally visible to the resolver |
+| --- | --- | --- |
+| Proxy | Sites whose first matching domain rule uses the tunnel, blocked names, and unmatched names with `final: proxy` | VPN exit |
+| Direct | Sites whose domain rule is direct and unmatched names with `final: direct` | Your public IP |
+| Bootstrap | VPN hostname and any DNS request for ECH configuration | Your public IP |
 
-- **Global and Bypass:** questions to public DNS servers travel through the
-  tunnel. Your provider does not see them.
-- **Sites sent directly because of their name** — on the region's list in
-  Bypass, or named by any other rule that routes them `direct` — are the
-  exception: kvn asks a direct copy of your main DNS server about them, past
-  the tunnel. A content network answers with the servers nearest to whoever
-  asks, so a question sent through the VPN would return servers chosen for the
-  VPN's location, which the direct connection may not reach. Your DNS provider
-  then sees these names together with your real IP address. The site itself
-  sees that address anyway, and your provider sees the connection either way.
-  A custom preset keeps them in the tunnel with a rule that sends the list to
-  its main server, for example
-  `{ "rule_set": ["geosite-category-ru"], "server": "remote" }`.
-- **Only:** every DNS question is sent directly, like the rest of the traffic
-  outside the region — also for names a rule of yours sends through the
-  tunnel. With fake-IP on, a name routed through the tunnel by a rule placed
-  above the IP rules is looked up by the VPN server instead; kvn warns about
-  such a rule below them.
-- **Local DNS servers** — a router such as `192.168.1.1`, a resolver on
-  `127.0.0.1`, or a link-local or `100.64.0.0/10` address — are always queried
-  directly, because they are only reachable on your own network.
-- **The System local preset** asks your system's resolver, which is always
-  queried directly, in every mode. Where it forwards the questions — often your
-  router or your provider — is outside kvn's control, so use another preset if
-  your provider must not see them.
-- **The VPN server's own name** is looked up directly, through a copy of your
-  main DNS server, because the tunnel does not exist yet when it is needed.
-  The same holds for its Encrypted Client Hello key: a profile whose ECH
-  config comes from DNS asks that copy for the TLS server name's `HTTPS`
-  record, which carries the key. That query names the server ECH hides, so
-  over plain DNS (`local`, `udp`, `tcp`) anyone on the path sees it; kvn shows
-  a warning after connecting in that case. A DoH, DoT or DoQ preset, or a link
-  that carries the ECH config itself, avoids it.
+For example, Bypass RU can send Russian domains to Yandex directly,
+other domains to Cloudflare through the VPN and the VPN hostname to Quad9
+directly. The default Bootstrap is Cloudflare. In Only RU, a matching
+Russian domain uses Proxy and unmatched domains use Direct.
 
-Fake-IP adds one more direct path. It is off by default; when it is on, or
-when a DNS rule sends some names to it, programs receive a placeholder address
-for those names, and kvn looks up the real one only when it opens the
-connection. Which way that lookup goes depends on the rule that
-matched:
+For a VPN hostname kvn checks that Bootstrap returns an IPv4 address before
+starting the tunnel. A temporary sing-box process performs the check. The
+running tunnel can ask the same resolver again when it dials the server.
+An IP address skips the hostname check. ECH with embedded keys needs no
+DNS key lookup. Otherwise sing-box can ask Bootstrap for the TLS name's
+HTTPS record, even when the profile uses an IP. The same setup applies to
+`t` and `T` profile tests. The probe goes through the tested proxy.
+Tencent DoH also uses Bootstrap to resolve `doh.pub`. A custom DNS server
+with a hostname uses its explicit resolver chain.
 
-- **A site sent directly because of its name** is looked up through the
-  direct copy of your main DNS server, as it is without fake-IP.
-- **A site sent directly because of its address** is looked up through the
-  tunnel first.
+**Direct exceptions.** System local uses your system resolver outside the VPN
+in every role. Local addresses, including private LAN resolvers, also use
+a direct path. HTTP, SSH, ShadowTLS, NaiveProxy and SOCKS 4/4a cannot carry
+UDP. With those profiles, kvn sends public UDP DNS and DoQ queries directly
+to the selected servers and displays a warning. Other servers in the same
+preset keep their paths. Choose DoH, DoT or TCP for a tunnelled resolver.
 
-Without fake-IP, programs get real addresses from kvn — through the tunnel in
-Global and Bypass, except for the sites sent directly because of their name —
-and the direct connection needs no lookup of its own.
+On profiles without UDP support, sing-box rejects other UDP traffic
+bound for the tunnel. Browsers can fall back from HTTP/3 to TCP, while
+UDP-only applications such as some games and voice calls can fail.
+VLESS, VMess, Trojan, Shadowsocks, Hysteria 2, TUIC, AnyTLS and SOCKS5
+profiles carry UDP.
 
-Encrypted DNS (`https`, `tls`, `quic`) hides the questions even when they are
-sent directly; plain DNS (`udp`, `tcp`) shows them to anyone on the path. The
-built-in presets other than System local use encrypted DNS.
+The path is chosen before the query. A failed query is not redirected to a
+different role or to the OS. An unreachable Bootstrap resolver can prevent
+a profile from connecting. Encrypted DNS protects the question in transit.
+With plain UDP or TCP, anyone on that path can read the name. The local
+network can observe a direct connection to an encrypted resolver.
 
-A custom DNS rule with an IP rule-set (such as `geoip-ru`) asks the preset's
-main DNS server first and sends the question on to the rule's server only
-when the answer is an address in that rule-set. The rule's server — often a
-local one — therefore gets only the names that pass this check, unless it is
-the main server itself. The main server gets every name the rule's other
-conditions match, whichever way it is reached. That first question travels
-like any other question to the main server: through the tunnel in Global and
-Bypass, directly in Only, and directly when the main server is local or uses
-`udp` or `quic` on a profile that cannot carry UDP. Through the tunnel your
-local network does not see it; sent directly over plain DNS, it can see the
-name. The rule does not hide every name, and names it does catch are looked
-up twice.
+**Domain rules and IP rules.** A DNS query initially has a name. The first
+matching domain rule chooses the role, otherwise the mode's `final` does.
+Within that role the preset's rules run first. A custom DNS rule using an
+IP rule-set asks its final server to check the address before sending a
+matching query to the rule's server. Both can see the name.
 
-HTTP, SSH, ShadowTLS, NaiveProxy and SOCKS 4/4a profiles cannot carry UDP
-through the tunnel. In Global and Bypass modes kvn therefore sends a public `udp` or
-`quic` DNS server's questions directly, past the VPN, and shows a warning after
-connecting. Use an `https`, `tls` or `tcp` server with these profiles to keep
-DNS in the tunnel.
-
-UDP from other programs is refused on these profiles, not sent around the
-tunnel: the program gets an immediate error. Browsers then fall back from
-HTTP/3 to TCP, so websites keep working, but UDP-only traffic such as voice
-and video calls or games does not work. VLESS, VMess, Trojan, Shadowsocks,
-Hysteria 2, TUIC, AnyTLS and SOCKS5 profiles carry UDP.
+Fake-IP returns a synthetic address for eligible lookups. When the program
+connects, sing-box can recover the name. A direct domain match uses Direct
+for the real address. A GeoIP or IP rule can require an earlier real address
+from the resolver for `final`. A later direct domain match can therefore
+send the same name to Direct as well. If only the IP matches, the route
+can change after the original lookup. That lookup stays with the original
+provider. Place domain rules above address rules to avoid such preliminary
+queries, especially with `final: direct`.
 
 ## Kill switch
 
@@ -207,12 +180,9 @@ The tunnel carries IPv4 only. While kvn is connected:
   both keep working; sites reachable only over IPv6 do not open.
 - **The VPN server must be reachable over IPv4.** A profile whose address is
   an IPv6 address, or a name with only an IPv6 address, cannot connect.
-- **DNS servers that kvn queries directly must be reachable over IPv4**: in
-  Only mode, local servers, and the copy of the main server used to look up
-  the VPN server's name and the sites sent directly because of their name. In
-  Global and Bypass modes a public DNS server is
-  queried through the tunnel, so an IPv6 address works there if the VPN
-  server itself has IPv6.
+- **Direct DNS servers must be reachable over IPv4.** This includes Bootstrap,
+  Direct, local servers and any UDP exceptions. A public resolver reached
+  through the tunnel can use IPv6 if the exit supports it.
 - **Direct traffic is IPv4 too**: Bypass and Only destinations cannot be
   reached over IPv6.
 
@@ -225,8 +195,7 @@ Even in Global mode, your provider can see:
 
 - that you are connected to a VPN server, its address, and how much data
   flows;
-- the lookup of the VPN server's name and the connection to your main DNS
-  server used for it, if the server is configured by name;
+- connections to Bootstrap DNS and, with plain DNS, the names requested;
 - everything listed as direct for your routing mode.
 
 The VPN server's operator sees the traffic that leaves the tunnel, as any VPN
@@ -252,9 +221,9 @@ is up.
 
 ## Known limitations
 
-- Plain `udp` DNS servers are not encrypted. In Only mode, and for local
-  servers, their questions are visible on the network they travel through.
-- Settings › DNS applies to programs that use the system resolver. A browser
+- Plain `udp` DNS servers are not encrypted. Their questions are visible on
+  the network they travel through.
+- DNS in Settings › Routing applies to programs that use the system resolver. A browser
   with secure DNS enabled sends its own encrypted DNS requests: kvn routes them
   like any other traffic, but your DNS servers, rules and fake-IP do not apply
   to them.

@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::Settings;
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 2;
 
 const JSON_SCHEMA_KEY: &str = "$schema";
 const SCHEMA_VERSION_KEY: &str = "schema_version";
@@ -75,6 +75,9 @@ impl<'de> Deserialize<'de> for SettingsDocument {
             .transpose()
             .map_err(D::Error::custom)?
             .ok_or_else(|| D::Error::missing_field(SCHEMA_VERSION_KEY))?;
+        if schema_version >= 2 && fields.contains_key("dns") {
+            return Err(D::Error::custom("dns belongs to routing.json"));
+        }
         if fields.contains_key(PROFILES_ONLY_KEY) {
             return Err(D::Error::custom(format!(
                 "unknown field `{PROFILES_ONLY_KEY}`: it belongs to profiles.json"
@@ -98,7 +101,7 @@ impl JsonSchema for SettingsDocument {
         let mut schema = Settings::json_schema(generator);
         schema.insert(
             "description".into(),
-            "Application settings: theme, DNS, kill switch, routing mode, update schedules.".into(),
+            "Application settings: theme, kill switch, routing mode, update schedules.".into(),
         );
         if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
             properties.remove(PROFILES_ONLY_KEY);

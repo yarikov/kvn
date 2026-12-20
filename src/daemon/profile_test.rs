@@ -11,32 +11,52 @@ use uuid::Uuid;
 use crate::app::model::Model;
 use crate::app::msg::Msg;
 use crate::config::profile::Profile;
+use crate::singbox::config::RoutingInput;
 use crate::singbox::core::Core;
 
 pub(super) fn start(tx: &Sender<Msg>, model: &Model, id: Uuid) {
     let profile = model.config.profiles.iter().find(|p| p.id == id).cloned();
     let probe = model.config.settings.connectivity_probe.clone();
+    let settings = model.config.settings.clone();
+    let routing = model.routing.clone();
     let tx = tx.clone();
     thread::spawn(move || {
         let result = match (profile, probe.enabled, probe.url.as_deref()) {
-            (Some(profile), true, Some(url)) => test_profile(&profile, url).map_err(Into::into),
+            (Some(profile), true, Some(url)) => test_profile(
+                &profile,
+                url,
+                RoutingInput {
+                    settings: &settings,
+                    routing: &routing,
+                },
+            )
+            .map_err(Into::into),
             _ => Ok(None),
         };
         let _ = tx.send(Msg::TestResult { id, result });
     });
 }
 
-fn test_profile(profile: &Profile, url: &str) -> anyhow::Result<Option<u64>> {
+fn test_profile(
+    profile: &Profile,
+    url: &str,
+    input: RoutingInput<'_>,
+) -> anyhow::Result<Option<u64>> {
     let core = Core::load().context("Profile test failed")?;
-    Ok(run_test(&core, profile, url)
+    Ok(run_test(&core, profile, url, input)
         .inspect_err(|error| tracing::warn!("profile test failed: {error:#}"))
         .ok())
 }
 
-fn run_test(core: &Core, profile: &Profile, probe_url: &str) -> anyhow::Result<u64> {
+fn run_test(
+    core: &Core,
+    profile: &Profile,
+    probe_url: &str,
+    input: RoutingInput<'_>,
+) -> anyhow::Result<u64> {
     let probe = crate::config::profile::parse_connectivity_probe_url(probe_url)?;
     let socks_port = crate::net::allocate_loopback_port()?;
-    let config = write_test_config(profile, socks_port)?;
+    let config = write_test_config(profile, socks_port, input)?;
     let _process = core.spawn_probe(&config)?;
 
     let addr = format!("127.0.0.1:{socks_port}");
@@ -50,8 +70,12 @@ fn run_test(core: &Core, profile: &Profile, probe_url: &str) -> anyhow::Result<u
     anyhow::bail!("sing-box did not open SOCKS5 port within 3 s")
 }
 
-fn write_test_config(profile: &Profile, socks_port: u16) -> anyhow::Result<TempPath> {
-    let config = crate::singbox::config::generate_test_config(profile, socks_port)?;
+fn write_test_config(
+    profile: &Profile,
+    socks_port: u16,
+    input: RoutingInput<'_>,
+) -> anyhow::Result<TempPath> {
+    let config = crate::singbox::config::generate_test_config(profile, socks_port, input)?;
     crate::paths::ensure_runtime_dir()?;
     let path = crate::paths::temp_test_config_path(&profile.id)?;
     crate::atomic_write::write(&path, &serde_json::to_vec(&config)?)?;
@@ -146,7 +170,7 @@ fn probe_tls_connection(host: &str) -> anyhow::Result<rustls::ClientConnection> 
 
 #[cfg(test)]
 mod tests {
-    use super::{probe_tls_connection, write_test_config};
+    use super::{RoutingInput, probe_tls_connection, write_test_config};
     use crate::config::profile::Profile;
     use std::os::unix::fs::PermissionsExt;
 
@@ -162,7 +186,15 @@ mod tests {
         let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", runtime.path());
         let profile =
             Profile::new_vless("Test".into(), "1.2.3.4".into(), 443, "secret-uuid".into());
-        let path = write_test_config(&profile, 1080).unwrap();
+        let path = write_test_config(
+            &profile,
+            1080,
+            RoutingInput {
+                settings: &Default::default(),
+                routing: &Default::default(),
+            },
+        )
+        .unwrap();
 
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,

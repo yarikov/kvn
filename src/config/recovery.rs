@@ -14,6 +14,8 @@ pub(crate) enum RecoveryKind {
     InvalidEdit,
     Archive,
     Migration,
+    SettingsMigration,
+    RoutingMigration,
     RoutingInvalidEdit,
     RoutingArchive,
     SettingsConflict,
@@ -22,11 +24,13 @@ pub(crate) enum RecoveryKind {
 }
 
 impl RecoveryKind {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Conflict,
         Self::InvalidEdit,
         Self::Archive,
         Self::Migration,
+        Self::SettingsMigration,
+        Self::RoutingMigration,
         Self::RoutingInvalidEdit,
         Self::RoutingArchive,
         Self::SettingsConflict,
@@ -60,6 +64,8 @@ impl RecoveryKind {
             Self::Conflict => "profiles.json.conflict-",
             Self::InvalidEdit => "profiles.json.conflict-invalid-",
             Self::Archive => "profiles.json.invalid-",
+            Self::SettingsMigration => "settings.json.before-migration-",
+            Self::RoutingMigration => "routing.json.before-migration-",
             Self::Migration => "profiles.json.before-migration-",
             Self::RoutingInvalidEdit => "routing.json.conflict-invalid-",
             Self::RoutingArchive => "routing.json.invalid-",
@@ -76,6 +82,8 @@ fn classify(name: &str) -> Option<RecoveryKind> {
         RecoveryKind::Conflict,
         RecoveryKind::Archive,
         RecoveryKind::Migration,
+        RecoveryKind::SettingsMigration,
+        RecoveryKind::RoutingMigration,
         RecoveryKind::RoutingInvalidEdit,
         RecoveryKind::RoutingArchive,
         RecoveryKind::SettingsInvalidEdit,

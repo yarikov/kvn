@@ -32,6 +32,25 @@ connection attempt, restart it as described above. For manual installations,
 replace the whole [release archive](../README.md#release-archive) and reapply
 its capabilities.
 
+## DNS moves to routing modes
+
+Open **Settings › Routing** with `Space r` to change DNS and Fake-IP for
+each mode. The separate DNS shortcut and status indicator are gone.
+On upgrade, kvn assigns your previous preset to Proxy, Direct and Bootstrap
+in every existing mode. Changing one choice leaves the other two intact.
+
+Existing Only modes and the active selection are preserved. Fresh installs
+and routing resets offer Global and each selected country's Bypass mode.
+In Only, public Proxy DNS now normally goes through the VPN. When rules
+overlap, the first matching domain route selects the DNS role before the
+chosen preset's rules run. Review [DNS paths and exceptions](privacy.md#dns)
+if you use Only or custom DNS rules.
+
+kvn saves the original files in `~/.config/kvn/recovery/`. To restore
+pre-migration DNS and routes together, pass both matching backups to
+[`kvn config recover`](cli.md#config) with `--settings` and `--routing`.
+After migration, DNS lives in `routing.json` and is restored with `--routing`.
+
 ## v0.40.0
 
 After the package update, follow any reboot notice. On its first start the

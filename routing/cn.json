@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "rule_sets": {
+    "geoip-cn": {
+      "kind": "geoip",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+    },
+    "geosite-cn": {
+      "kind": "geosite",
+      "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs"
+    }
+  },
+  "modes": [
+    {
+      "id": "global",
+      "name": "Global",
+      "final": "proxy",
+      "dns": {
+        "proxy": "cloudflare_doh",
+        "direct": "cloudflare_doh",
+        "server_resolver": "cloudflare_doh",
+        "fakeip_enabled": false
+      },
+      "rules": []
+    },
+    {
+      "id": "bypass_cn",
+      "name": "Bypass CN",
+      "final": "proxy",
+      "dns": {
+        "proxy": "cloudflare_doh",
+        "direct": "alidns_doh",
+        "server_resolver": "cloudflare_doh",
+        "fakeip_enabled": false
+      },
+      "rules": [
+        {
+          "ip": "private",
+          "route": "direct"
+        },
+        {
+          "rule_set": "geosite-cn",
+          "route": "direct",
+          "required": true
+        },
+        {
+          "rule_set": "geoip-cn",
+          "route": "direct",
+          "required": true
+        }
+      ]
+    }
+  ]
+}
