@@ -41,6 +41,7 @@ pub enum Effect {
         edited: Box<Config>,
     },
     CommitEditedRouting {
+        selected_mode: Option<String>,
         base: crate::config::routing::RoutingEditBase,
         edited: Box<crate::config::routing::RoutingConfig>,
     },

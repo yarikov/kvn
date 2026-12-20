@@ -1,6 +1,5 @@
 mod confirm_delete;
 mod confirm_disable;
-mod dns;
 pub(super) mod help;
 mod onboarding;
 pub(super) mod popup;
@@ -29,7 +28,6 @@ pub(super) fn draw(frame: &mut Frame, model: &Model, area: Rect) {
         Overlay::ConfirmDisable(target) => confirm_disable::draw(frame, model, target, area),
         Overlay::RoutingMode => routing::draw_mode(frame, model, area),
         Overlay::GeoRegions => routing::draw_region(frame, model, area),
-        Overlay::DnsSettings => dns::draw(frame, model, area),
         Overlay::Support => support::draw(frame, model, area),
         Overlay::Onboarding(step) => onboarding::draw(frame, model, step, area),
         Overlay::None => {}
@@ -92,9 +90,9 @@ mod tests {
                 model.overlay = Overlay::RoutingMode;
                 model.routing_selected = 2;
             }),
-            ("dns-settings", |model: &mut Model| {
-                model.overlay = Overlay::DnsSettings;
-                model.dns_selected = 1;
+            ("routing-settings", |model: &mut Model| {
+                model.overlay = Overlay::SettingsMenu(SettingsMenuPage::Routing);
+                model.settings_menu_selected = 1;
             }),
             ("onboarding", |model: &mut Model| {
                 model.overlay = Overlay::Onboarding(crate::onboarding::OnboardingStep::AutoConnect);

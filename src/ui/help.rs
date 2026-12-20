@@ -78,7 +78,6 @@ const SETTINGS: &[(&str, &str)] = &[
     ("Space", "Open or close settings"),
     ("Space e", "Open settings.json in $EDITOR"),
     ("Space c", "Connection"),
-    ("Space d", "DNS"),
     ("Space i", "Interface"),
     ("Space r", "Routing"),
 ];
@@ -140,9 +139,7 @@ fn relevant_groups(context: HelpContext) -> &'static [HelpGroup] {
             HelpGroup::Dialogs,
             HelpGroup::Settings,
         ],
-        HelpContext::SettingsMenu(_) | HelpContext::DnsSettings => {
-            &[HelpGroup::Settings, HelpGroup::Dialogs]
-        }
+        HelpContext::SettingsMenu(_) => &[HelpGroup::Settings, HelpGroup::Dialogs],
         HelpContext::ConfirmDelete
         | HelpContext::ConfirmDisable(_)
         | HelpContext::RoutingMode
@@ -251,11 +248,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            headings(HelpContext::DnsSettings),
+            headings(HelpContext::SettingsMenu(SettingsMenuPage::Routing)),
             [
                 "Navigation",
-                "Settings",
+                "Routing",
                 "Dialogs",
+                "Settings",
                 "Profiles",
                 "Logs",
                 "Connection",
@@ -304,7 +302,6 @@ mod tests {
             HelpContext::ConfirmDisable(crate::app::model::DisableTarget::KillSwitch),
             HelpContext::RoutingMode,
             HelpContext::GeoRegions,
-            HelpContext::DnsSettings,
             HelpContext::Support,
         ] {
             let routing_settings =

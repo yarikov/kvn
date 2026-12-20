@@ -83,6 +83,7 @@ pub fn start(
             )?;
             if !config_validated {
                 core.check_config(&config_path, cancelled)?;
+                super::bootstrap::check(&core, profile, input, cancelled)?;
                 config_validated = true;
             }
             if cancelled() {
@@ -272,7 +273,7 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
-        let geo = collect_geo_availability(crate::geo::RULE_SETS);
+        let geo = collect_geo_availability(&crate::geo::RULE_SETS);
         assert!(geo.rule_sets.is_empty());
     }
 
@@ -351,6 +352,119 @@ mod tests {
                 ..Default::default()
             });
         profile
+    }
+
+    #[test]
+    fn bootstrap_check_requires_an_address_from_the_selected_resolver() -> Result<()> {
+        use std::net::UdpSocket;
+        let Some(core) = test_core() else {
+            return Ok(());
+        };
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir()?;
+        let _runtime = EnvVarGuard::set("XDG_RUNTIME_DIR", dir.path());
+        let mut profile = Profile::new_vless("T".into(), "vpn.example".into(), 443, "u".into());
+        for rcode in [0, 2, 3] {
+            let socket = UdpSocket::bind("127.0.0.1:0")?;
+            socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let port = socket.local_addr()?.port();
+            let mut routing = RoutingConfig {
+                dns_presets: serde_json::from_value(
+                    serde_json::json!([{"name":"control","servers":[{"type":"udp","tag":"test","server":"127.0.0.1","server_port":port}],"final_server":"test"}]),
+                )?,
+                ..Default::default()
+            };
+            routing.modes[0].dns.server_resolver = "control".into();
+            let input = RoutingInput {
+                settings: &Settings::default(),
+                routing: &routing,
+            };
+            let server = thread::spawn(move || {
+                let mut request = [0; 1024];
+                let (_, peer) = socket.recv_from(&mut request).unwrap();
+                assert_eq!(&request[12..29], b"\x03vpn\x07example\x00\x00\x01\x00\x01");
+                let mut reply = request[..29].to_vec();
+                reply[2..4].copy_from_slice(&[0x81, 0x80 | rcode]);
+                reply[10..12].fill(0);
+                if rcode == 0 {
+                    reply[7] = 1;
+                    reply.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 127, 0, 0, 1]);
+                }
+                socket.send_to(&reply, peer).unwrap();
+            });
+            let result = crate::singbox::bootstrap::check(&core, &profile, input, &|| false);
+            server.join().unwrap();
+            assert_eq!(result.is_ok(), rcode == 0, "{result:?}");
+        }
+        profile.address = "192.0.2.1".into();
+        crate::singbox::bootstrap::check(
+            &core,
+            &profile,
+            RoutingInput {
+                settings: &Settings::default(),
+                routing: &RoutingConfig::default(),
+            },
+            &|| true,
+        )
+    }
+
+    #[test]
+    fn check_config_accepts_dns_roles_and_probes_for_every_provider() -> Result<()> {
+        let Some(core) = test_core() else {
+            return Ok(());
+        };
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = tempfile::tempdir()?;
+        let _state = EnvVarGuard::set("XDG_STATE_HOME", dir.path());
+        let path = dir.path().join("config.json");
+        let profile = Profile::new_vless(
+            "T".into(),
+            "vpn.example.org".into(),
+            443,
+            crate::test_helpers::TEST_UUID.into(),
+        );
+        let mut routing = RoutingConfig {
+            dns_presets: serde_json::from_value(serde_json::json!([{
+                "name":"split","servers":[{"type":"local","tag":"local"},{"type":"udp","tag":"remote","server":"1.1.1.1"}],
+                "rules":[{"rule_set":["geoip-ru"],"server":"local"},{"domain_suffix":["example.org"],"server":"local","disable_cache":true}],
+                "final_server":"remote"
+            }]))?,
+            ..RoutingConfig::default()
+        };
+        routing.modes[0].rules = serde_json::from_value(
+            serde_json::json!([{"domain":"example.org","route":"direct"},{"rule_set":"geoip-ru","route":"direct"}]),
+        )?;
+        for preset in crate::config::profile::DnsPreset::ALL {
+            let dns = &mut routing.modes[0].dns;
+            dns.proxy = preset.name().into();
+            dns.direct = "split".into();
+            dns.fakeip_enabled = true;
+            if preset != crate::config::profile::DnsPreset::TencentDoh {
+                dns.server_resolver = preset.name().into();
+            }
+            let input = RoutingInput {
+                settings: &Settings::default(),
+                routing: &routing,
+            };
+            for mut config in [
+                crate::singbox::config::generate_config(
+                    &profile,
+                    input,
+                    &GeoAvailability::all(),
+                    TEST_CLASH_PORT,
+                    false,
+                )?,
+                crate::singbox::config::generate_test_config(&profile, 1080, input)?,
+            ] {
+                if config["route"].get("rule_set").is_some() {
+                    config["route"]["rule_set"] = serde_json::json!([{"type":"inline","tag":"geoip-ru","rules":[{"ip_cidr":"192.0.2.0/24"}]}]);
+                }
+                fs::write(&path, serde_json::to_vec(&config)?)?;
+                core.check_config(&path, &|| false)
+                    .with_context(|| preset.name())?;
+            }
+        }
+        Ok(())
     }
 
     #[test]

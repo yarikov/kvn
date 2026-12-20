@@ -36,7 +36,7 @@ expression: "snapshot_styles(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                                                       ││                                                      │
 │                                                       ││                                                      │
 └───────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────┘
- CONNECTED  Alpha                                                                                     DoH  Global
+ CONNECTED  Alpha                                                                                          Global
 [113x35]
 --- styles ---
 abbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -73,7 +73,7 @@ ecccccccccccccccccccccccccccccccccccccccccccccccccccccccefcccccccccccccccccccccc
 ecccccccccccccccccccccccccccccccccccccccccccccccccccccccefccccccccccccccccccccccccccccccccccccccccccccccccccccccf
 ecccccccccccccccccccccccccccccccccccccccccccccccccccccccefccccccccccccccccccccccccccccccccccccccccccccccccccccccf
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-iiiiiiiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjkkkjjkkkkkk
+iiiiiiiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjkkkkkk
 a fg=Magenta bg=Black
 b fg=Gray bg=Black
 c fg=Reset bg=Black

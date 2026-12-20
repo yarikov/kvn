@@ -15,6 +15,7 @@ use crate::config::repair::routing_issue;
 use crate::config::routing::{RoutingConfig, RoutingEditBase, routing_json_schema};
 
 struct RoutingEdit {
+    selected_mode: Option<String>,
     base: RoutingEditBase,
     json_schema: Option<String>,
 }
@@ -29,6 +30,7 @@ impl EditSession for RoutingEdit {
     fn submit(&self, edited: &RoutingConfig) -> Result<RoutingEditResult> {
         let mut client = crate::ipc::IpcClient::connect()?;
         let request = client.send_request(&IpcCommand::ApplyEditedRouting {
+            selected_mode: self.selected_mode.clone(),
             base: self.base.clone(),
             edited: Box::new(edited.clone()),
         })?;
@@ -89,12 +91,17 @@ pub fn open_routing_editor(
             }
         }
     };
-    let mut session = RoutingEdit { base, json_schema };
+    let mut session = RoutingEdit {
+        base,
+        json_schema,
+        selected_mode: None,
+    };
     edit_routing(editor, &mut session, contents, line)
 }
 
 pub fn submit_routing_rules(edit: &RoutingRulesEdit) -> Result<RoutingEditResult> {
     let session = RoutingEdit {
+        selected_mode: edit.selected_mode.clone(),
         base: RoutingEditBase::Parsed(Box::new(edit.base.clone())),
         json_schema: None,
     };
@@ -108,11 +115,12 @@ pub fn resolve_routing_rules_conflict(
     editor: &mut ExternalEditor<'_>,
 ) -> Result<EditorOutcome> {
     let mut session = RoutingEdit {
+        selected_mode: edit.selected_mode.clone(),
         base: RoutingEditBase::Parsed(Box::new(edit.base)),
         json_schema: write_editor_schema("routing.schema.json", &routing_json_schema()),
     };
     if !editor.retry(&format!(
-        "routing.json changed on disk after the rules were edited. {}",
+        "routing.json changed on disk after the routing settings were edited. {}",
         conflict_message(paths)
     ))? {
         return Ok(EditorOutcome::Cancelled { recovery: None });
@@ -156,6 +164,7 @@ fn row_line(
 
 fn row_pointer(mode: usize, row: RoutingSettingsRow) -> String {
     match row {
+        RoutingSettingsRow::Dns(row) => format!("/modes/{mode}/dns/{}", row.field()),
         RoutingSettingsRow::Mode => format!("/modes/{mode}"),
         RoutingSettingsRow::Rule(rule) => format!("/modes/{mode}/rules/{rule}"),
         RoutingSettingsRow::Final => format!("/modes/{mode}/final"),
@@ -201,7 +210,7 @@ mod tests {
         let issue = check_routing_edit(&contents, Path::new("routing.json")).unwrap_err();
 
         assert_eq!(issue.line, Some(final_line));
-        assert!(issue.message.contains("3 problems"), "{}", issue.message);
+        assert!(issue.message.contains("2 problems"), "{}", issue.message);
         assert!(issue.message.contains("geoip-ru"), "{}", issue.message);
     }
 
@@ -239,6 +248,18 @@ mod tests {
 
     #[test]
     fn the_cursor_lands_on_the_selected_row_of_the_mode() {
+        use crate::app::model::DnsRow;
+        for (row, key) in [
+            (DnsRow::Proxy, "proxy"),
+            (DnsRow::Direct, "direct"),
+            (DnsRow::Bootstrap, "server_resolver"),
+            (DnsRow::FakeIp, "fakeip_enabled"),
+        ] {
+            assert_eq!(
+                row_pointer(2, RoutingSettingsRow::Dns(row)),
+                format!("/modes/2/dns/{key}")
+            );
+        }
         assert_eq!(row_pointer(2, RoutingSettingsRow::Mode), "/modes/2");
         assert_eq!(
             row_pointer(2, RoutingSettingsRow::Rule(3)),
@@ -256,6 +277,7 @@ mod tests {
             routing
         };
         let mut session = RoutingEdit {
+            selected_mode: None,
             base: RoutingEditBase::Parsed(Box::new(base.clone())),
             json_schema: Some("file:///schema.json".into()),
         };

@@ -141,16 +141,33 @@ fn apply_config(
     }
 }
 
-pub(crate) fn handle_routing_edit_saved(model: &mut Model, routing: RoutingConfig) -> Vec<Effect> {
+pub(crate) fn handle_routing_edit_saved(
+    model: &mut Model,
+    routing: RoutingConfig,
+    settings: Option<crate::config::profile::Config>,
+) -> Vec<Effect> {
     if let Some(draft) = &mut model.routing_settings_draft {
         draft.mode_rules.clear();
+        draft.mode_dns.clear();
     }
-    handle_routing_reloaded(model, Ok(routing))
+    if settings.is_some() {
+        model.routing_settings_draft = None;
+    }
+    model.drop_empty_routing_settings_draft();
+    apply_routing(model, Ok(routing), settings)
 }
 
 pub(crate) fn handle_routing_reloaded(
     model: &mut Model,
     result: Result<RoutingConfig, crate::app::msg::IpcError>,
+) -> Vec<Effect> {
+    apply_routing(model, result, None)
+}
+
+fn apply_routing(
+    model: &mut Model,
+    result: Result<RoutingConfig, crate::app::msg::IpcError>,
+    settings: Option<crate::config::profile::Config>,
 ) -> Vec<Effect> {
     let mut effects = vec![Effect::BroadcastState];
     let routing = match result {
@@ -159,6 +176,7 @@ pub(crate) fn handle_routing_reloaded(
             model.routing_error = Some(e.to_string());
             if let Some(draft) = &mut model.routing_settings_draft {
                 draft.mode_rules.clear();
+                draft.mode_dns.clear();
             }
             push_status(
                 &mut effects,
@@ -181,8 +199,16 @@ pub(crate) fn handle_routing_reloaded(
     }
     keep_declared_routing_drafts(model, &routing);
     let old_plan = RoutePlan::for_settings(&model.config.settings, &model.routing);
+    let old_dns = model.routing.active_dns(&model.config.settings);
     let old_selectable = model.selectable_rule_sets();
+    let mut runtime_changed = false;
+    if let Some(config) = settings {
+        runtime_changed =
+            connection_settings_changed(&model.config.settings, &config.settings, &routing);
+        model.replace_config_preserving_selection(config);
+    }
     model.routing = routing;
+    runtime_changed |= old_dns != model.routing.active_dns(&model.config.settings);
     if model.selectable_rule_sets() != old_selectable {
         effects.push(Effect::RefreshRuleSetStates);
         if download_allowed(model) {
@@ -196,7 +222,9 @@ pub(crate) fn handle_routing_reloaded(
         .rule_sets()
         .filter(|rule_set| !old_plan.rule_sets().any(|old| old.url == rule_set.url))
         .any(|rule_set| downloads(&effects, rule_set));
-    if new_plan != old_plan && !awaits_download && reconnect_with_new_settings(model, &mut effects)
+    if (runtime_changed || new_plan != old_plan)
+        && !awaits_download
+        && reconnect_with_new_settings(model, &mut effects)
     {
         model
             .logs
@@ -214,6 +242,7 @@ fn keep_declared_routing_drafts(model: &mut Model, routing: &RoutingConfig) {
         {
             draft.mode = None;
         }
+        draft.mode_dns.retain(|id, _| routing.declares(id));
         draft
             .mode_rules
             .retain(|mode, _| routing.mode(mode).is_some());
@@ -270,7 +299,6 @@ fn connection_settings_changed(
     routing: &RoutingConfig,
 ) -> bool {
     old.tun_interface != new.tun_interface
-        || old.dns != new.dns
         || old.geo_routing.mode(routing) != new.geo_routing.mode(routing)
         || old.logs.level != new.logs.level
 }
@@ -324,6 +352,70 @@ mod tests {
 
     fn reload_routing(model: &mut Model, routing: RoutingConfig) -> Vec<Effect> {
         update(model, Msg::RoutingReloaded(Box::new(Ok(routing))))
+    }
+
+    fn connected_with_dns() -> Model {
+        let profile = Profile::new_vless("A".into(), "vpn.example".into(), 443, "u1".into());
+        let id = profile.id;
+        let mut model = model_with_profiles(vec![profile]);
+        model.routing.add_region_modes(GeoRegion::Ru);
+        model.routing.dns_presets = serde_json::from_value(serde_json::json!([{"name":"home","servers":[{"type":"udp","tag":"remote","server":"192.168.1.2"}],"final_server":"remote"}])).unwrap();
+        model.connection = ConnectionState::Connected;
+        model.active_profile_id = Some(id);
+        model
+    }
+
+    #[test]
+    fn reload_compares_used_dns_including_the_contents_of_a_preset() {
+        for change in [
+            "server",
+            "rules",
+            "proxy",
+            "bootstrap",
+            "fakeip",
+            "direct",
+            "inactive",
+        ] {
+            let mut model = connected_with_dns();
+            if matches!(change, "server" | "rules") {
+                model.routing.modes[0].dns.proxy = "home".into();
+            }
+            let mut routing = model.routing.clone();
+            match change {
+                "server" | "inactive" => {
+                    routing.dns_presets[0].servers[0] = serde_json::from_value(serde_json::json!({"type":"udp","tag":"remote","server":"192.168.1.3"})).unwrap();
+                    routing.modes[1].dns.fakeip_enabled = true;
+                    routing.modes[0].dns.direct = "home".into();
+                }
+                "rules" => routing.dns_presets[0].rules.push(serde_json::from_value(serde_json::json!({"domain":["test.example"],"server":"remote","disable_cache":true})).unwrap()),
+                "proxy" => routing.modes[0].dns.proxy="home".into(),
+                "bootstrap" => routing.modes[0].dns.server_resolver="home".into(),
+                "direct" => {
+                    model.config.settings.geo_routing.set_mode("bypass_ru");
+                    routing.modes[1].dns.direct="home".into();
+                }
+                _ => routing.modes[0].dns.fakeip_enabled=true,
+            }
+            reload_routing(&mut model, routing);
+            assert_eq!(
+                model.connection == ConnectionState::Connecting,
+                change != "inactive",
+                "{change}"
+            );
+        }
+    }
+
+    #[test]
+    fn applying_mode_dns_and_rule_order_queues_one_connection() {
+        let mut model = connected_with_dns();
+        let mut config = model.config.clone();
+        config.settings.geo_routing.set_mode("bypass_ru");
+        let mut routing = model.routing.clone();
+        routing.modes[1].rules.swap(0, 1);
+        routing.modes[1].dns.proxy = "home".into();
+        let attempt = model.connect_attempt_id;
+        handle_routing_edit_saved(&mut model, routing, Some(config));
+        assert_eq!(model.connect_attempt_id, attempt + 1);
     }
 
     #[test]
@@ -399,6 +491,7 @@ mod tests {
         let before = model.routing.clone();
         model.routing_settings_draft = Some(crate::app::model::RoutingSettingsDraft {
             mode: Some("global".into()),
+            mode_dns: Default::default(),
             mode_rules: [(
                 "global".to_string(),
                 crate::app::model::ModeRulesDraft {
@@ -450,8 +543,9 @@ mod tests {
             (mode.to_string(), draft)
         };
         model.routing_settings_draft = Some(crate::app::model::RoutingSettingsDraft {
-            mode: Some("only_ir".into()),
-            mode_rules: [order("only_ir"), order("bypass_ru")].into(),
+            mode: Some("bypass_ir".into()),
+            mode_dns: Default::default(),
+            mode_rules: [order("bypass_ir"), order("bypass_ru")].into(),
         });
         let drafted_modes = |model: &Model| {
             let draft = model.routing_settings_draft.as_ref().unwrap();
@@ -468,12 +562,12 @@ mod tests {
         assert_eq!(
             drafted_modes(&model),
             (
-                Some("only_ir".into()),
-                vec!["bypass_ru".into(), "only_ir".into()]
+                Some("bypass_ir".into()),
+                vec!["bypass_ir".into(), "bypass_ru".into()]
             )
         );
 
-        routing.modes.retain(|mode| mode.id != "only_ir");
+        routing.modes.retain(|mode| mode.id != "bypass_ir");
         update(&mut model, Msg::RoutingReloaded(Box::new(Ok(routing))));
         assert_eq!(drafted_modes(&model), (None, vec!["bypass_ru".into()]));
     }
@@ -486,6 +580,7 @@ mod tests {
         let rules = routing.mode("bypass_ru").unwrap().rules.clone();
         model.routing_settings_draft = Some(crate::app::model::RoutingSettingsDraft {
             mode: Some("bypass_ru".into()),
+            mode_dns: Default::default(),
             mode_rules: [(
                 "bypass_ru".to_string(),
                 crate::app::model::ModeRulesDraft {
@@ -496,7 +591,7 @@ mod tests {
             .into(),
         });
 
-        handle_routing_edit_saved(&mut model, routing);
+        handle_routing_edit_saved(&mut model, routing, None);
 
         assert_eq!(
             model.routing_settings_draft,
@@ -759,14 +854,6 @@ mod tests {
     fn connection_settings_comparison_covers_singbox_inputs() {
         let original = crate::config::profile::Settings::default();
         let mut changed = original.clone();
-        changed.dns.fakeip_enabled = true;
-        assert!(connection_settings_changed(
-            &original,
-            &changed,
-            &RoutingConfig::default()
-        ));
-
-        let mut changed = original.clone();
         changed.logs.level = "debug".into();
         assert!(connection_settings_changed(
             &original,
@@ -775,7 +862,7 @@ mod tests {
         ));
 
         let mut changed = original.clone();
-        changed.geo_routing.set_mode("only_ru");
+        changed.geo_routing.set_mode("bypass_ru");
         assert!(connection_settings_changed(
             &original,
             &changed,

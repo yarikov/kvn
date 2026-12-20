@@ -114,8 +114,16 @@ pub(in crate::app::update) fn handle_ipc_command(
             let edited = model.config.with_settings(*edited);
             apply_edited_config(model, ConfigFile::Settings, base, edited)
         }
-        IpcCommand::ApplyEditedRouting { base, edited } => {
-            vec![Effect::CommitEditedRouting { base, edited }]
+        IpcCommand::ApplyEditedRouting {
+            base,
+            edited,
+            selected_mode,
+        } => {
+            vec![Effect::CommitEditedRouting {
+                base,
+                edited,
+                selected_mode,
+            }]
         }
         IpcCommand::ClientError { message } => {
             let mut effects = Vec::new();
@@ -174,7 +182,6 @@ pub(in crate::app::update) fn handle_go_first(model: &mut Model) -> Vec<Effect> 
         Overlay::SettingsMenu(_) => crate::ui::nav::select_first(&mut model.settings_menu_selected),
         Overlay::RoutingMode => crate::ui::nav::select_first(&mut model.routing_selected),
         Overlay::GeoRegions => crate::ui::nav::select_first(&mut model.geo_region_selected),
-        Overlay::DnsSettings => crate::ui::nav::select_first(&mut model.dns_selected),
         Overlay::Support => crate::ui::nav::select_first(&mut model.support_selected),
         Overlay::Onboarding(_) => {}
         Overlay::Help(mut state) => {
@@ -221,7 +228,6 @@ fn rebuild_key_event(
 mod tests {
     use super::*;
     use crate::app::model::ConnectionState;
-    use crate::app::model::DnsSettingsItem;
     use crate::app::msg::Msg;
     use crate::app::update::update;
     use crate::config::profile::Profile;
@@ -299,6 +305,7 @@ mod tests {
         let effects = handle_ipc_command(
             &mut model,
             crate::app::msg::IpcCommand::ApplyEditedRouting {
+                selected_mode: None,
                 base: base.clone(),
                 edited: edited.clone(),
             },
@@ -307,7 +314,11 @@ mod tests {
         assert_eq!(
             effects,
             vec![
-                Effect::CommitEditedRouting { base, edited },
+                Effect::CommitEditedRouting {
+                    base,
+                    edited,
+                    selected_mode: None
+                },
                 Effect::BroadcastState
             ]
         );
@@ -685,11 +696,6 @@ mod tests {
         model.geo_region_selected = 3;
         handle_ipc_command(&mut model, crate::app::msg::IpcCommand::GoFirst);
         assert_eq!(model.geo_region_selected, 0);
-
-        model.overlay = Overlay::DnsSettings;
-        model.dns_selected = DnsSettingsItem::ALL.len() - 1;
-        handle_ipc_command(&mut model, crate::app::msg::IpcCommand::GoFirst);
-        assert_eq!(model.dns_selected, 0);
     }
 
     #[test]
@@ -770,7 +776,7 @@ mod tests {
     #[test]
     fn ipc_wheel_rejects_a_closed_overlay() {
         let mut model = model_with_profiles(vec![]);
-        model.overlay = Overlay::DnsSettings;
+        model.overlay = Overlay::RoutingMode;
         handle_ipc_command(
             &mut model,
             crate::app::msg::IpcCommand::ScrollViewport {
@@ -780,7 +786,7 @@ mod tests {
                 delta: 1,
             },
         );
-        assert_eq!(model.dns_selected, 0);
+        assert_eq!(model.routing_selected, 0);
         assert_eq!(model.scroll_result, None);
     }
 }

@@ -643,24 +643,6 @@ mod tests {
                     "selected_region_modes": { "ru": "bypass_ru", "cn": "only_cn" },
                     "service_routes": { "steam": "direct", "telegram": "proxy" }
                 },
-                "dns": {
-                    "current_preset": "home",
-                    "custom_presets": [{
-                        "name": "home",
-                        "servers": [
-                            { "type": "local", "tag": "local" },
-                            { "type": "udp", "tag": "udp", "server": "1.1.1.1", "server_port": 53 },
-                            { "type": "tcp", "tag": "tcp", "server": "1.1.1.1" },
-                            { "type": "tls", "tag": "tls", "server": "8.8.8.8" },
-                            { "type": "https", "tag": "https", "server": "1.1.1.1", "path": "/dns-query" },
-                            { "type": "quic", "tag": "quic", "server": "9.9.9.9" }
-                        ],
-                        "rules": [{ "server": "local", "domain_suffix": ["lan"], "disable_cache": true }],
-                        "final_server": "https"
-                    }],
-                    "fakeip_enabled": true,
-                    "fakeip_ranges": { "inet4_range": "198.19.0.0/16", "inet6_range": "fc00::/18" }
-                }
             }
         })
     }
@@ -797,7 +779,6 @@ mod tests {
             }],
             "subscriptions": [{ "name": "s", "url": "u", "last_updated": "yesterday" }],
             "settings": {
-                "dns": { "custom_presets": [{ "name": "p", "servers": [{ "type": "udp", "tag": "t" }], "final_server": "t" }] },
                 "icons": "emoji"
             }
         });
@@ -814,14 +795,13 @@ mod tests {
                 "/profiles/0/reality: \"server_name\" is a required property",
                 "/profiles/0/reality: \"spider_x\" is a required property",
                 "/subscriptions/0/last_updated: value is not a valid date-time",
-                "/dns/custom_presets/0/servers/0: \"server\" is a required property",
                 "/icons: must be one of \"nerd\", \"unicode\"",
             ]
         );
     }
 
     #[test]
-    fn strict_protocols_and_dns_servers_reject_every_unknown_field() {
+    fn strict_protocols_reject_every_unknown_field() {
         let profile = |protocol: &str, fields: Value| {
             let mut profile = json!({
                 "id": crate::test_helpers::TEST_UUID, "name": "n", "address": "a.example",
@@ -842,9 +822,7 @@ mod tests {
                 profile("shadowsocks", json!({ "method": "aes-256-gcm", "password": "p" })),
                 profile("vless", json!({ "uuid": crate::test_helpers::TEST_UUID }))
             ],
-            "settings": {
-                "dns": { "custom_presets": [{ "name": "p", "servers": [{ "type": "local", "tag": "l", "typo": 1 }], "final_server": "l" }] }
-            }
+            "settings": {}
         });
         let found: Vec<_> = pointers(document)
             .into_iter()
@@ -859,7 +837,6 @@ mod tests {
                 "/profiles/1/typo_two",
                 "/profiles/2/typo_one",
                 "/profiles/2/typo_two",
-                "/settings/dns/custom_presets/0/servers/0/typo",
             ]
         );
         let lenient: Result<ProfilesDocument, _> = serde_json::from_value(json!({
@@ -886,11 +863,6 @@ mod tests {
             "settings": {
                 "theme": "missing",
                 "logs": { "level": "verbose", "line_retention": { "app": 999 } },
-                "dns": {
-                    "custom_presets": [
-                        { "name": "", "servers": [{ "type": "local", "tag": "l" }], "final_server": "l" }
-                    ]
-                }
             }
         });
         let mut messages: Vec<_> = pointers(document)
@@ -907,7 +879,6 @@ mod tests {
                 "/profiles/0/port: value is less than the minimum of 1",
                 "/profiles/0/password: must not be empty",
                 "/profiles/1/ss_password: must not be empty",
-                "/dns/custom_presets/0/name: must not be empty",
                 "/logs/level: must be one of \"trace\", \"debug\", \"info\", \"warn\", \"error\"",
                 "/logs/line_retention/app: value is less than the minimum of 1000",
             ]
@@ -939,14 +910,7 @@ mod tests {
             .into_iter()
             .map(|(pointer, _)| pointer)
             .collect();
-        assert_eq!(
-            found,
-            [
-                "/settings/dns/final_server",
-                "/settings/dns/rules",
-                "/settings/dns/servers",
-            ]
-        );
+        assert_eq!(found, ["/settings/dns",]);
     }
 
     #[test]
@@ -965,11 +929,11 @@ mod tests {
                 format!("/schema_version: must be {CURRENT_SCHEMA_VERSION}")
             )]
         );
-        let settings_version: Vec<_> = settings_schema_diagnostics(&json!({ "schema_version": 2 }))
+        let settings_version: Vec<_> = settings_schema_diagnostics(&json!({ "schema_version": 3 }))
             .into_iter()
             .map(|diagnostic| diagnostic.message)
             .collect();
-        assert_eq!(settings_version, ["/schema_version: must be 1"]);
+        assert_eq!(settings_version, ["/schema_version: must be 2"]);
     }
 
     #[test]

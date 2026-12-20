@@ -15,11 +15,11 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                                                       ││                                                      │
 │                                                       ││                                                      │
 │                                                       ││                                                      │
+│                                                       ││                                                      │
 │                                       ┌───────────────────────────────┐                                       │
 │                                       │           Settings            │                                       │
 │                                       │                               │                                       │
 │                                       │        c  Connection         │                                       │
-│                                       │        d  DNS                │                                       │
 │                                       │        i  Interface          │                                       │
 │                                       │        r  Routing            │                                       │
 │                                       │                               │                                       │
@@ -36,5 +36,5 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                                                       ││                                                      │
 │                                                       ││                                                      │
 └───────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────┘
- DISCONNECTED                                                                                         DoH  Global
+ DISCONNECTED                                                                                              Global
 [113x35]

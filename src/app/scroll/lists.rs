@@ -1,6 +1,4 @@
-use crate::app::model::{
-    DnsSettingsItem, Model, Overlay, RoutingPageLine, SettingsMenuPage, SourceRow,
-};
+use crate::app::model::{Model, Overlay, RoutingPageLine, SettingsMenuPage, SourceRow};
 use crate::config::profile::GeoRegion;
 use crate::support_prompt::SupportAction;
 
@@ -39,7 +37,11 @@ pub(crate) fn routing_settings_rows(model: &Model) -> Vec<Option<usize>> {
         .into_iter()
         .map(|line| match line {
             RoutingPageLine::Row(row) => Some(row),
-            RoutingPageLine::Blank | RoutingPageLine::RulesHeading => None,
+            RoutingPageLine::Blank
+            | RoutingPageLine::DnsHeading
+            | RoutingPageLine::LocalHint
+            | RoutingPageLine::ExitHint(_)
+            | RoutingPageLine::RulesHeading => None,
         })
         .collect()
 }
@@ -59,7 +61,6 @@ pub(crate) fn list(model: &Model) -> Option<(Vec<Option<usize>>, usize)> {
         }
         Overlay::RoutingMode => (model.routing.mode_ids().len(), model.routing_selected),
         Overlay::GeoRegions => (GeoRegion::ALL.len(), model.geo_region_selected),
-        Overlay::DnsSettings => (DnsSettingsItem::ALL.len(), model.dns_selected),
         Overlay::SettingsMenu(SettingsMenuPage::Routing) => {
             return Some((
                 routing_settings_rows(model),
@@ -81,7 +82,6 @@ pub(crate) fn select(model: &mut Model, selected: usize) {
         Overlay::Help(state) => state.selected = selected,
         Overlay::RoutingMode => model.routing_selected = selected,
         Overlay::GeoRegions => model.geo_region_selected = selected,
-        Overlay::DnsSettings => model.dns_selected = selected,
         Overlay::SettingsMenu(_) => model.settings_menu_selected = selected,
         Overlay::Support => model.support_selected = selected,
         _ => {}
@@ -92,16 +92,6 @@ pub(crate) fn select(model: &mut Model, selected: usize) {
 mod tests {
     use super::*;
     use crate::app::model::{HelpState, RoutingSettingsDraft, SettingsMenuPage};
-
-    #[test]
-    fn dns_settings_wheel_stops_on_the_last_dns_row() {
-        let mut model = crate::test_helpers::model_with_profiles(vec![]);
-        model.overlay = Overlay::DnsSettings;
-
-        let (rows, _) = list(&model).unwrap();
-
-        assert_eq!(rows.len(), DnsSettingsItem::ALL.len());
-    }
 
     #[test]
     fn each_selectable_context_updates_its_own_selection() {
@@ -115,7 +105,6 @@ mod tests {
             Overlay::None,
             Overlay::GeoRegions,
             Overlay::RoutingMode,
-            Overlay::DnsSettings,
             Overlay::SettingsMenu(SettingsMenuPage::Root),
             Overlay::SettingsMenu(SettingsMenuPage::Routing),
             Overlay::SettingsMenu(SettingsMenuPage::Connection),
@@ -145,7 +134,21 @@ mod tests {
         assert_eq!(
             list(&model),
             Some((
-                vec![Some(0), None, None, Some(1), Some(2), Some(3), Some(4)],
+                vec![
+                    Some(0),
+                    None,
+                    None,
+                    Some(1),
+                    Some(2),
+                    Some(3),
+                    Some(4),
+                    None,
+                    None,
+                    Some(5),
+                    Some(6),
+                    Some(7),
+                    Some(8)
+                ],
                 0
             ))
         );

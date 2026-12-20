@@ -1,4 +1,5 @@
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::ui::layout::text::{fit_to_visual_width, pad_to_visual_width, visual_width};
@@ -16,9 +17,12 @@ pub(super) fn settings_value_line<'a>(
     theme: &crate::ui::styles::Theme,
 ) -> Line<'a> {
     let text = settings_value_text(name, value, dirty, layout.label_width);
-    let indent = " ".repeat(layout.content_width.saturating_sub(layout.group_width) / 2);
-    let row = format!("{indent}{text}");
-    settings_full_width_line(&row, layout.row_width, selected, theme)
+    let style = if selected {
+        theme.selected()
+    } else {
+        theme.normal()
+    };
+    layout.label_line(&text, style)
 }
 
 pub(super) fn settings_value_text(
@@ -33,11 +37,17 @@ pub(super) fn settings_value_text(
 
 #[derive(Clone, Copy)]
 pub(super) struct SettingsValueLayout {
-    pub(super) label_width: usize,
-    pub(super) group_width: usize,
-    content_width: usize,
+    label_width: usize,
+    label_indent: usize,
     row_width: usize,
     pub(super) popup_width: u16,
+}
+
+impl SettingsValueLayout {
+    pub(super) fn label_line(self, text: &str, style: Style) -> Line<'static> {
+        let indent = " ".repeat(self.label_indent);
+        settings_full_width_line(&format!("{indent}{text}"), self.row_width, style)
+    }
 }
 
 pub(super) fn settings_value_layout(
@@ -61,28 +71,19 @@ pub(super) fn settings_value_layout(
     let popup_width = settings_popup_width(area, frame_widths.iter().copied().chain([group_width]));
     SettingsValueLayout {
         label_width,
-        group_width,
-        content_width: settings_content_width(popup_width),
+        label_indent: settings_content_width(popup_width).saturating_sub(group_width) / 2,
         row_width: settings_row_width(popup_width),
         popup_width,
     }
 }
 
-pub(super) fn settings_full_width_line<'a>(
+pub(super) fn settings_full_width_line(
     text: &str,
     row_width: usize,
-    selected: bool,
-    theme: &crate::ui::styles::Theme,
-) -> Line<'a> {
+    style: Style,
+) -> Line<'static> {
     let content_width = row_width.saturating_sub(SETTINGS_TEXT_MARGIN * 2);
     let content = fit_to_visual_width(text, content_width);
     let row = fit_to_visual_width(&format!(" {content}"), row_width);
-    Line::from(Span::styled(
-        row,
-        if selected {
-            theme.selected()
-        } else {
-            theme.normal()
-        },
-    ))
+    Line::from(Span::styled(row, style))
 }

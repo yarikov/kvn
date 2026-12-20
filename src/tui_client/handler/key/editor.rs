@@ -25,7 +25,7 @@ pub(super) enum EditedFile {
     },
     Routing,
     RoutingRulesConflict {
-        edit: RoutingRulesEdit,
+        edit: Box<RoutingRulesEdit>,
         current: Box<RoutingConfig>,
         paths: Vec<String>,
     },
@@ -123,7 +123,7 @@ fn edit_file(
             edit,
             current,
             paths,
-        } => editor::resolve_routing_rules_conflict(edit, *current, &paths, editor),
+        } => editor::resolve_routing_rules_conflict(*edit, *current, &paths, editor),
     }
 }
 

@@ -1,7 +1,8 @@
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-use crate::app::model::{Model, RoutingPageLine};
+use crate::app::model::{DnsRow, Model, RoutingPageLine};
+use crate::config::profile::DnsPreset;
 use crate::config::routing::{ModeRule, Outbound, RuleRoute};
 use crate::ui::layout::scrollbar::ScrollWindow;
 use crate::ui::layout::text::{fit_to_visual_width, visual_width};
@@ -79,16 +80,42 @@ impl RuleColumns {
 
 pub(super) fn routing_page(model: &Model, area: Rect, frame_widths: &[usize]) -> RoutingPage {
     let shown = model.shown_routing_mode();
-    let settings = vec![(
+    let mut settings = vec![(
         "Mode",
         model.routing.mode_name(shown),
         shown != model.config.settings.geo_routing.mode(&model.routing),
     )];
+    let dns = model.shown_dns();
+    let saved = model.routing.mode(shown).map(|mode| &mode.dns);
+    let label = |name: &str| {
+        DnsPreset::from_name(name)
+            .map_or_else(|| name.to_owned(), |preset| preset.label().to_owned())
+    };
+    for &row in model.dns_rows() {
+        let name = match row {
+            DnsRow::Proxy => "Proxy",
+            DnsRow::Direct => "Direct",
+            DnsRow::Bootstrap => "Bootstrap",
+            DnsRow::FakeIp => "Fake-IP",
+        };
+        settings.push((
+            name,
+            label(row.value(dns)),
+            saved.is_some_and(|old| row.value(old) != row.value(dns)),
+        ));
+    }
     let stable_value_width = model
         .routing
         .mode_ids()
         .into_iter()
         .map(|id| visual_width(&model.routing.mode_name(id)))
+        .chain(
+            model
+                .routing
+                .preset_names()
+                .into_iter()
+                .map(|name| visual_width(&label(name))),
+        )
         .max()
         .unwrap_or(0);
     let final_outbound = model
@@ -134,25 +161,32 @@ pub(super) fn routing_page(model: &Model, area: Rect, frame_widths: &[usize]) ->
         .skip(start)
         .take(visible)
         .map(|line| match line {
-            RoutingPageLine::Row(0) => {
-                let (name, value, dirty) = &settings[0];
-                settings_value_line(name, value, *dirty, selected == 0, layout, theme)
+            RoutingPageLine::Row(i) if i < settings.len() => {
+                let (name, value, dirty) = &settings[i];
+                settings_value_line(name, value, *dirty, selected == i, layout, theme)
             }
             RoutingPageLine::Row(row) => {
-                let rule = &rule_rows[row - 1];
-                let mut line = settings_full_width_line(
+                let rule = &rule_rows[row - settings.len()];
+                let style = if row == selected {
+                    theme.selected()
+                } else if rule.disabled {
+                    theme.muted()
+                } else {
+                    theme.normal()
+                };
+                settings_full_width_line(
                     &format!("{indent}{}", columns.text(rule)),
                     row_width,
-                    row == selected,
-                    theme,
-                );
-                if rule.disabled && row != selected {
-                    for span in &mut line.spans {
-                        span.style = theme.muted();
-                    }
-                }
-                line
+                    style,
+                )
             }
+            RoutingPageLine::DnsHeading => {
+                Line::from(Span::styled("DNS", theme.accent())).centered()
+            }
+            RoutingPageLine::LocalHint => {
+                layout.label_line("System local uses OS DNS outside VPN", theme.accent())
+            }
+            RoutingPageLine::ExitHint(hint) => layout.label_line(hint, theme.muted()),
             RoutingPageLine::Blank => Line::from(""),
             RoutingPageLine::RulesHeading => {
                 Line::from(Span::styled(rules_heading, theme.accent())).centered()

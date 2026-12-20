@@ -1,0 +1,20 @@
+---
+source: src/ui/layout/overlay.rs
+expression: "snapshot_terminal(&model, MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT)"
+---
+┌ Traffic ─── ┌────────────────────────────────────────┐ ────────────┐
+│ ↑ 0.0 KB/s  │           Settings › Routing           │ 0 connectio │
+└──────────── │                                        │ ────────────┘
+┌ Profiles ── │ Mode      ‹ Global ›                   ┃ ────────────┐
+│ └ Alpha     │                                        ┃ 1.1.1.1:443 │
+│             │                   DNS                  ┃             │
+│             │ Proxy     ‹ Cloudflare DoH ›           ┃             │
+│             │ Bootstrap ‹ Cloudflare DoH ›           ┃             │
+│             │ Fake-IP   ‹ off ›                      ┃             │
+│             │                                        ┃             │
+│             │            Rules (top wins)            │             │
+│             │                                        │             │
+│             │      󰌑 apply · q/󱊷 close · ⌫ back      │             │
+└──────────── └────────────────────────────────────────┘ ────────────┘
+ DISCONNECTED                                                   Global
+[70x15]

@@ -143,7 +143,6 @@ fn theme_slugs() -> Vec<String> {
 fn open_settings_entry(model: &mut Model, entry: SettingsMenuEntry) {
     match entry {
         SettingsMenuEntry::Connection => open_connection_settings(model),
-        SettingsMenuEntry::Dns => open_dns_settings(model),
         SettingsMenuEntry::Interface => open_interface_settings(model),
         SettingsMenuEntry::Routing => open_routing_settings(model),
     }
@@ -301,13 +300,6 @@ pub(in crate::app::update) fn set_kill_switch(model: &mut Model, enabled: bool) 
     effects
 }
 
-pub(in crate::app::update) fn open_dns_settings(model: &mut Model) {
-    model.overlay = Overlay::DnsSettings;
-    model.dns_selected = 0;
-    model.dns_preset_draft = None;
-    model.dns_fakeip_draft = None;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,7 +381,7 @@ mod tests {
 
         handle_key(&mut model, KeyEvent::from(KeyCode::Backspace));
         assert_eq!(model.overlay, Overlay::SettingsMenu(SettingsMenuPage::Root));
-        assert_eq!(model.settings_menu_selected, 3);
+        assert_eq!(model.settings_menu_selected, 2);
     }
 
     #[test]
@@ -607,19 +599,11 @@ mod tests {
     }
 
     #[test]
-    fn settings_menu_root_opens_dns_with_clean_drafts() {
+    fn settings_menu_has_no_separate_dns_shortcut() {
         let mut model = model_with_profiles(vec![]);
         model.overlay = Overlay::SettingsMenu(SettingsMenuPage::Root);
-        model.dns_selected = 2;
-        model.dns_preset_draft = Some("google_dot".to_string());
-        model.dns_fakeip_draft = Some(true);
-
         handle_key(&mut model, key('d'));
-
-        assert_eq!(model.overlay, Overlay::DnsSettings);
-        assert_eq!(model.dns_selected, 0);
-        assert_eq!(model.dns_preset_draft, None);
-        assert_eq!(model.dns_fakeip_draft, None);
+        assert_eq!(model.overlay, Overlay::SettingsMenu(SettingsMenuPage::Root));
     }
 
     #[test]
@@ -638,21 +622,57 @@ mod tests {
     }
 
     #[test]
+    fn dns_and_rules_stay_with_each_mode_until_cancelled() {
+        use crate::app::model::DnsRow;
+        let mut model = model_with_profiles(vec![]);
+        model
+            .routing
+            .add_region_modes(crate::config::profile::GeoRegion::Ru);
+        model.overlay = Overlay::SettingsMenu(SettingsMenuPage::Root);
+        for c in "rjlkljjljjl".chars() {
+            handle_key(&mut model, key(c));
+        }
+        assert_eq!(model.shown_routing_mode(), "bypass_ru");
+        let direct = model.shown_dns().direct.clone();
+        assert_ne!(direct, "yandex_doh");
+        assert!(model.shown_dns().fakeip_enabled);
+        for c in "jjl".chars() {
+            handle_key(&mut model, key(c));
+        }
+        assert!(!model.dns_rows().contains(&DnsRow::Direct));
+        handle_key(&mut model, key('h'));
+        assert!(model.dns_rows().contains(&DnsRow::Direct));
+        let edit = model.routing_rules_edit().unwrap();
+        let global = &edit.edited.mode("global").unwrap().dns;
+        assert_eq!(global.proxy, "google_dot");
+        assert_eq!(global.direct, "cloudflare_doh");
+        assert_eq!(global.server_resolver, "cloudflare_doh");
+        assert_eq!(edit.edited.mode("bypass_ru").unwrap().dns.direct, direct);
+        assert_eq!(edit.selected_mode.as_deref(), Some("bypass_ru"));
+        handle_key(&mut model, key('q'));
+        assert!(model.routing_settings_draft.is_none());
+        assert_eq!(model.routing, edit.base);
+    }
+
+    #[test]
     fn settings_routing_cycles_every_mode_of_routing_json() {
         let mut model = model_with_profiles(vec![]);
         model
             .routing
             .add_region_modes(crate::config::profile::GeoRegion::Ru);
+        model
+            .routing
+            .add_region_modes(crate::config::profile::GeoRegion::Cn);
         model.config.settings.geo_routing.set_mode("bypass_ru");
         model.overlay = Overlay::SettingsMenu(SettingsMenuPage::Root);
         handle_key(&mut model, key('r'));
 
         handle_key(&mut model, key('l'));
-        assert_eq!(model.shown_routing_mode(), "only_ru");
+        assert_eq!(model.shown_routing_mode(), "bypass_cn");
         handle_key(&mut model, key('l'));
         assert_eq!(model.shown_routing_mode(), "global");
         handle_key(&mut model, key('h'));
-        assert_eq!(model.shown_routing_mode(), "only_ru");
+        assert_eq!(model.shown_routing_mode(), "bypass_cn");
         assert_eq!(model.config.settings.geo_routing.mode, "bypass_ru");
     }
 
@@ -668,13 +688,13 @@ mod tests {
         let rules = model.shown_mode_rules().len();
 
         handle_key(&mut model, key('G'));
-        assert_eq!(model.settings_menu_selected, rules + 1);
+        assert_eq!(model.settings_menu_selected, rules + model.first_rule_row());
         assert_eq!(
             model.routing_settings_row(),
             crate::app::model::RoutingSettingsRow::Final
         );
         handle_key(&mut model, key('j'));
-        assert_eq!(model.settings_menu_selected, rules + 1);
+        assert_eq!(model.settings_menu_selected, rules + model.first_rule_row());
 
         handle_key(&mut model, key('k'));
         assert_eq!(
@@ -706,7 +726,7 @@ mod tests {
             crate::app::model::RoutingSettingsRow::Final
         );
         handle_key(&mut model, key('k'));
-        assert_eq!(model.settings_menu_selected, 0);
+        assert_eq!(model.settings_menu_selected, model.first_rule_row() - 1);
     }
 
     fn routing_page_on_second_rule() -> Model {
@@ -714,9 +734,12 @@ mod tests {
         model
             .routing
             .add_region_modes(crate::config::profile::GeoRegion::Ru);
+        model
+            .routing
+            .add_region_modes(crate::config::profile::GeoRegion::Cn);
         model.config.settings.geo_routing.set_mode("bypass_ru");
         model.overlay = Overlay::SettingsMenu(SettingsMenuPage::Routing);
-        model.settings_menu_selected = 2;
+        model.settings_menu_selected = model.first_rule_row() + 1;
         model
     }
 
@@ -787,14 +810,15 @@ mod tests {
         let moved = model.routing_settings_draft.clone().unwrap().mode_rules;
 
         assert!(handle_key(&mut model, KeyEvent::from(KeyCode::Enter)).is_empty());
-        model.routing_settings_draft.as_mut().unwrap().mode = Some("only_ru".into());
+        model.routing_settings_draft.as_mut().unwrap().mode = Some("bypass_cn".into());
         assert!(!handle_key(&mut model, KeyEvent::from(KeyCode::Enter)).is_empty());
 
-        assert_eq!(model.config.settings.geo_routing.mode, "only_ru");
+        assert_eq!(model.config.settings.geo_routing.mode, "bypass_cn");
         assert_eq!(
             model.routing_settings_draft,
             Some(crate::app::model::RoutingSettingsDraft {
                 mode: None,
+                mode_dns: Default::default(),
                 mode_rules: moved,
             })
         );
@@ -806,19 +830,22 @@ mod tests {
         model
             .routing
             .add_region_modes(crate::config::profile::GeoRegion::Ru);
+        model
+            .routing
+            .add_region_modes(crate::config::profile::GeoRegion::Cn);
         model.overlay = Overlay::SettingsMenu(SettingsMenuPage::Root);
         handle_key(&mut model, key('r'));
         handle_key(&mut model, key('l'));
         handle_key(&mut model, KeyEvent::from(KeyCode::Enter));
 
         let mut merged = model.config.clone();
-        merged.settings.geo_routing.set_mode("only_ru");
+        merged.settings.geo_routing.set_mode("bypass_cn");
         model.replace_config_preserving_selection(merged);
 
         assert!(handle_key(&mut model, KeyEvent::from(KeyCode::Enter)).is_empty());
         assert_eq!(
             model.config.settings.geo_routing.mode(&model.routing),
-            "only_ru"
+            "bypass_cn"
         );
     }
 
@@ -863,18 +890,7 @@ mod tests {
             Overlay::SettingsMenu(SettingsMenuPage::Root)
         );
         assert_eq!(routing.routing_settings_draft, None);
-        assert_eq!(routing.settings_menu_selected, 3);
-
-        let mut dns = model_with_profiles(vec![]);
-        dns.overlay = Overlay::SettingsMenu(SettingsMenuPage::Root);
-        handle_key(&mut dns, key('d'));
-        dns.dns_preset_draft = Some("google_dot".to_string());
-        dns.dns_fakeip_draft = Some(true);
-        handle_key(&mut dns, KeyEvent::from(KeyCode::Backspace));
-        assert_eq!(dns.overlay, Overlay::SettingsMenu(SettingsMenuPage::Root));
-        assert_eq!(dns.dns_preset_draft, None);
-        assert_eq!(dns.dns_fakeip_draft, None);
-        assert_eq!(dns.settings_menu_selected, 1);
+        assert_eq!(routing.settings_menu_selected, 2);
 
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let mut interface = model_with_profiles(vec![]);
@@ -890,7 +906,7 @@ mod tests {
         );
         assert_eq!(interface.theme_draft, None);
         assert_eq!(interface.interface_settings_draft, None);
-        assert_eq!(interface.settings_menu_selected, 2);
+        assert_eq!(interface.settings_menu_selected, 1);
     }
 
     #[test]
@@ -919,15 +935,6 @@ mod tests {
             1
         );
         assert_eq!(routing.routing_settings_draft, None);
-
-        let mut dns = model_with_profiles(vec![]);
-        dns.overlay = Overlay::SettingsMenu(SettingsMenuPage::Root);
-        handle_key(&mut dns, key('d'));
-        dns.dns_preset_draft = Some("google_dot".to_string());
-        let effects = handle_key(&mut dns, KeyEvent::from(KeyCode::Enter));
-        assert_eq!(dns.overlay, Overlay::DnsSettings);
-        assert_eq!(dns.config.settings.dns.current_preset, "google_dot");
-        assert!(effects.contains(&Effect::SaveSettings));
 
         let _guard = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let mut theme = model_with_profiles(vec![]);

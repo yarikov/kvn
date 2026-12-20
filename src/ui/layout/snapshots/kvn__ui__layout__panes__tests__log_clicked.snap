@@ -36,7 +36,7 @@ expression: buffer_to_styled_string(&buffer)
 │                                                       ││ word299                                              ┃
 │                                                       ││ tail                                                 ┃
 └───────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────┘
- DISCONNECTED                                                                                         DoH  Global
+ DISCONNECTED                                                                                              Global
 [113x35]
 --- styles ---
 abbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -73,7 +73,7 @@ fcccccccccccccccccccccccccccccccccccccccccccccccccccccccfegggggggggggggggggggggg
 fcccccccccccccccccccccccccccccccccccccccccccccccccccccccfegggggggggggggggggggggggggggggggggggggggggggggggggggggge
 fcccccccccccccccccccccccccccccccccccccccccccccccccccccccfebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbe
 fffffffffffffffffffffffffffffffffffffffffffffffffffffffffeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-hhhhhhhhhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiijjjiijjjjjj
+hhhhhhhhhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiijjjjjj
 a fg=Magenta bg=Black
 b fg=Gray bg=Black
 c fg=Reset bg=Black

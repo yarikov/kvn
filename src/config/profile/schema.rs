@@ -260,7 +260,7 @@ impl Config {
         );
         diagnostics.extend(
             self.settings
-                .dns
+                .legacy_dns
                 .diagnostics()
                 .into_iter()
                 .map(|d| d.within("/settings/dns")),
@@ -425,7 +425,7 @@ mod tests {
         profile.subscription_id = Some(uuid::Uuid::nil());
         config.profiles.push(profile);
         config.settings.tun_interface = "tun0".into();
-        config.settings.dns.current_preset = "missing".into();
+        config.settings.legacy_dns.current_preset = "missing".into();
         let pointers: Vec<_> = config
             .diagnostics()
             .into_iter()

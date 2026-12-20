@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+pub(crate) mod dns_migration;
 pub(crate) mod json_pointer;
 pub(crate) mod merge;
 pub mod profile;
@@ -166,6 +167,7 @@ fn parse_combined(contents: &str, version: u32, path: &Path) -> Result<Config> {
     if version <= LAST_SCHEMA_WITHOUT_HWID && config.settings.hwid.is_empty() {
         config.settings.hwid = subscription::generate_hwid();
     }
+    config.settings.legacy_dns.prepare_for_routing();
     config.normalize();
     Ok(config)
 }
@@ -189,6 +191,17 @@ pub(crate) fn check_settings(contents: &str, path: &Path) -> Result<SettingsDocu
             u32::try_from(version).unwrap_or(u32::MAX),
             path,
         )?;
+    }
+    if document["schema_version"] == 1 {
+        let mut updated = document.clone();
+        updated["schema_version"] = SETTINGS_SCHEMA_VERSION.into();
+        updated.as_object_mut().unwrap().remove("dns");
+        located(contents, profile::settings_schema_diagnostics(&updated))
+            .with_context(|| format!("Invalid {path:?}"))?;
+        let mut old: SettingsDocument = serde_json::from_value(document)
+            .with_context(|| format!("Failed to parse {path:?}"))?;
+        old.settings.legacy_dns.prepare_for_routing();
+        return Ok(old);
     }
     located(contents, profile::settings_schema_diagnostics(&document))
         .with_context(|| format!("Invalid {path:?}"))?;
@@ -313,12 +326,13 @@ fn load_combined(
     version: u32,
     persistence: Persistence,
 ) -> Result<Config> {
-    let config = parse_combined(contents, version, &paths.profiles)?;
+    let mut config = parse_combined(contents, version, &paths.profiles)?;
     config
         .validate()
         .with_context(|| format!("Migrated config {:?} is invalid", paths.profiles))?;
     if persistence == Persistence::Write {
         split_combined(paths, contents, &config)?;
+        config.settings.legacy_dns = Default::default();
     }
     Ok(config)
 }
@@ -335,6 +349,7 @@ fn split_combined(paths: &ConfigPaths, contents: &str, config: &Config) -> Resul
             paths.profiles
         )
     })?;
+    dns_migration::write_routing(paths, config, None)?;
     replace_settings_preserving_other(paths, config)?;
     save_file_at_revision(
         ConfigFile::Profiles,
@@ -400,6 +415,7 @@ fn load_split(
             .parse(|contents| check_settings(contents, &paths.settings))
             .unwrap_or_default()
     };
+    let migrate_dns = settings_document.schema_version == 1;
     let loaded = Config::from_documents(profiles_document, settings_document);
     let mut config = loaded.clone();
     config.normalize();
@@ -409,7 +425,15 @@ fn load_split(
         if profiles.contents.is_some() {
             profiles.persist(ConfigFile::Profiles, &paths.profiles, &loaded, &config);
         }
-        settings.persist(ConfigFile::Settings, &paths.settings, &loaded, &config);
+        if migrate_dns && settings.error.is_none() {
+            if let Err(error) =
+                dns_migration::move_dns(paths, &mut config, settings.contents.as_deref().unwrap())
+            {
+                settings.error = Some(error.context(dns_migration::MigratingDns));
+            }
+        } else {
+            settings.persist(ConfigFile::Settings, &paths.settings, &loaded, &config);
+        }
     }
     if settings_missing && settings.error.is_none() {
         tracing::info!("Created settings.json with a new installation HWID");
@@ -674,6 +698,97 @@ mod tests {
         load_config_files_at(paths).into_result().unwrap()
     }
 
+    fn legacy_dns_files(paths: &ConfigPaths, name: &str) -> (String, String) {
+        let mut routing = serde_json::to_value(crate::test_helpers::migrated_routing()).unwrap();
+        routing["schema_version"] = 1.into();
+        let modes = routing["modes"].as_array_mut().unwrap();
+        let mut extra = modes[0].clone();
+        extra["id"] = "work".into();
+        modes.push(extra);
+        for mode in modes {
+            mode.as_object_mut().unwrap().remove("dns");
+        }
+        let mut settings =
+            serde_json::to_value(Config::for_first_run().settings_document()).unwrap();
+        settings["schema_version"] = 1.into();
+        settings["geo_routing"]["mode"] = "only_ru".into();
+        settings["dns"] = serde_json::json!({
+            "current_preset":name,"fakeip_enabled":true,"fakeip_ranges":{"inet4_range":"198.19.0.0/16"},
+            "custom_presets":[{"name":"google_doh","servers":[{"type":"quic","tag":"remote","server":"9.9.9.9"},{"type":"udp","tag":"backup","server":"8.8.8.8"}],
+            "rules":[{"server":"backup","domain_suffix":["example.com"],"disable_cache":true},{"server":"remote","domain_keyword":["example"]}],"final_server":"remote"}]
+        });
+        let (settings, routing) = (settings.to_string(), routing.to_string());
+        fs::write(&paths.settings, &settings).unwrap();
+        fs::write(paths.settings.with_file_name("routing.json"), &routing).unwrap();
+        (settings, routing)
+    }
+
+    #[test]
+    fn split_dns_migration_preserves_every_mode_and_survives_an_interrupted_write() {
+        for name in ["system_local", "cloudflare_doh", "google_doh"] {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = dir_paths(&dir);
+            let path = dir.path().join("routing.json");
+            let (old_settings, old_routing) = legacy_dns_files(&paths, name);
+            let config = load(&paths);
+            assert_eq!(config.settings.geo_routing.mode, "only_ru");
+            assert!(read_json(&paths.settings).get("dns").is_none());
+            for (file, original) in [("settings", &old_settings), ("routing", &old_routing)] {
+                let backups = recovery_files(&paths, &format!("{file}.json.before-migration-"));
+                assert_eq!(fs::read_to_string(&backups[0]).unwrap(), *original);
+            }
+            let mut routing = routing::load_routing_for_recovery(&path).unwrap();
+            assert!(routing.declares("only_ru") && routing.declares("work"));
+            assert_eq!(routing.dns_presets.len(), 1);
+            let preset = &routing.dns_presets[0];
+            assert_ne!(preset.name, "google_doh");
+            let original: serde_json::Value = serde_json::from_str(&old_settings).unwrap();
+            for key in ["rules", "servers", "final_server"] {
+                assert_eq!(
+                    serde_json::to_value(preset).unwrap()[key],
+                    original["dns"]["custom_presets"][0][key]
+                );
+            }
+            let expected = if name == "google_doh" {
+                &preset.name
+            } else {
+                name
+            };
+            for mode in &routing.modes {
+                let dns = &mode.dns;
+                assert_eq!(
+                    [dns.proxy.as_str(), &dns.direct, &dns.server_resolver],
+                    [expected; 3]
+                );
+                assert!(dns.fakeip_enabled);
+                assert_eq!(dns.fakeip_ranges.inet4_range, "198.19.0.0/16");
+            }
+            routing.modes[0].dns.direct = "quad9_doh".into();
+            routing::replace_routing_at(&path, &routing).unwrap();
+            fs::write(&paths.settings, old_settings).unwrap();
+            load(&paths);
+            load(&paths);
+            assert_eq!(routing::load_routing_for_recovery(&path).unwrap(), routing);
+        }
+    }
+
+    #[test]
+    fn a_broken_migration_source_leaves_both_files_untouched() {
+        for file in ["settings.json", "routing.json"] {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = dir_paths(&dir);
+            legacy_dns_files(&paths, "google_doh");
+            fs::write(dir.path().join(file), "{").unwrap();
+            let pair = || {
+                ["settings.json", "routing.json"]
+                    .map(|file| fs::read(dir.path().join(file)).unwrap())
+            };
+            let before = pair();
+            assert!(load_config_files_at(&paths).into_result().is_err());
+            assert_eq!(pair(), before);
+        }
+    }
+
     fn read_json(path: &Path) -> serde_json::Value {
         serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
     }
@@ -759,7 +874,7 @@ mod tests {
         )
         .unwrap();
         assert!(fs::read_to_string(&snapshot).unwrap().starts_with(
-            "{\n  \"$schema\": \"file:///run/user/1000/kvn/settings.schema.json\",\n  \"schema_version\": 1,"
+            "{\n  \"$schema\": \"file:///run/user/1000/kvn/settings.schema.json\",\n  \"schema_version\": 2,"
         ));
     }
 

@@ -89,8 +89,9 @@ pub struct Settings {
     #[serde(default, rename = "dns_strategy", skip_serializing)]
     #[schemars(skip)]
     pub(crate) legacy_dns_strategy: Option<DnsStrategy>,
-    #[serde(default)]
-    pub dns: DnsConfig,
+    #[serde(default, rename = "dns", skip_serializing)]
+    #[schemars(skip)]
+    pub(crate) legacy_dns: DnsConfig,
     #[serde(default)]
     pub geo_routing: GeoRouting,
     #[serde(default)]
@@ -339,7 +340,7 @@ impl Default for Settings {
             legacy_default_profile: None,
             tun_interface: default_tun_interface(),
             legacy_dns_strategy: None,
-            dns: DnsConfig::default(),
+            legacy_dns: DnsConfig::default(),
             geo_routing: GeoRouting::default(),
             auto_connect: false,
             kill_switch: false,

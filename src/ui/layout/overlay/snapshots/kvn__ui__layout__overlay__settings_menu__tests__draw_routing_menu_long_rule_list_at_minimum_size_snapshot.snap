@@ -5,25 +5,25 @@ expression: "crate::test_helpers::snapshot_styles(&model,\ncrate::ui::layout::MI
 ┌ T ┌────────────────────────────────────────────────────────────┐ ──┐
 │ ↑ │                     Settings › Routing                     │ o │
 └── │                                                            │ ──┘
-┌ P │ rule_set  geoip-ru                            ‹ direct ›   │ ──┐
-│ N │ domain    service-0.a-rather-long-corpora...  ‹ proxy ›    │   │
-│cl │ domain    service-1.a-rather-long-corpora...  ‹ proxy ›    │   │
-│   │ domain    service-2.a-rather-long-corpora...  ‹ proxy ›    ┃   │
-│   │ domain    service-3.a-rather-long-corpora...  ‹ proxy ›    ┃   │
-│   │ domain    service-4.a-rather-long-corpora...  ‹ proxy ›    ┃   │
-│   │ domain    service-5.a-rather-long-corpora...  ‹ proxy ›    ┃   │
-│   │ domain    service-6.a-rather-long-corpora...  ‹ proxy ›    │   │
+┌ P │                                                            │ ──┐
+│ N │                      Rules (top wins)                      │   │
+│cl │ ip        private                             ‹ direct ›   │   │
+│   │ rule_set  geosite-category-ru                 ‹ direct ›   ┃   │
+│   │ rule_set  geoip-ru                            ‹ direct ›   ┃   │
+│   │ domain    service-0.a-rather-long-corpora...  ‹ proxy ›    ┃   │
+│   │ domain    service-1.a-rather-long-corpora...  ‹ proxy ›    │   │
+│   │ domain    service-2.a-rather-long-corpora...  ‹ proxy ›    │   │
 │   │                                                            │   │
 │   │                󰌑 apply · q/󱊷 close · ⌫ back                │   │
 └── └────────────────────────────────────────────────────────────┘ ──┘
- DISCONNECTED                          DoH  Bypass RU    (off) never 
+ DISCONNECTED                               Bypass RU    (off) never 
 [70x15]
 --- styles ---
 abbcddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddcaaa
 acecdbbbbbbbbbbbbbbbbbbbbbddddddddddddddddddbbbbbbbbbbbbbbbbbbbbbdcbca
 aaacdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcaaa
 fbbcdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcfff
-fbbcdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccf
+fbbcdbbbbbbbbbbbbbbbbbbbbbbddddddddddddddddbbbbbbbbbbbbbbbbbbbbbbdcccf
 fbbcdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccf
 fcccdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccf
 fcccdggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggdcccf
@@ -33,7 +33,7 @@ fcccdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccf
 fcccdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccf
 fcccdbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbdcccf
 fffcddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddcfff
-hhhhhhhhhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiijjjiijjjjjjjjjiikkkkkkkkkkkkkkk
+hhhhhhhhhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiijjjjjjjjjiikkkkkkkkkkkkkkk
 a fg=Magenta bg=Black
 b fg=Gray bg=Black
 c fg=Reset bg=Black

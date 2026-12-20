@@ -2,10 +2,10 @@
 source: src/ui/widgets.rs
 expression: status_bar_styles(&model)
 ---
- CONNECTING                                                                                           DoH  Global
+ CONNECTING                                                                                                Global
 [113x1]
 --- styles ---
-aaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcccbbcccccc
+aaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcccccc
 a fg=Black bg=Yellow BOLD
 b fg=Gray bg=Rgb(14, 14, 14)
 c fg=Cyan bg=Rgb(14, 14, 14) BOLD

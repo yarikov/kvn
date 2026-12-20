@@ -345,8 +345,7 @@ fn routing_body(model: &Model) -> Vec<Passage> {
         Some(region) => {
             let code = region.code_upper();
             format!(
-                "Bypass {code} keeps {code} traffic outside the VPN, while \
-                 Only {code} routes only {code} traffic through it."
+                "Bypass {code} sends {code} traffic directly and other traffic through the VPN."
             )
         }
         None => "Country-specific routing modes become available when you \

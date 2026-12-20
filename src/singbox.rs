@@ -1,3 +1,4 @@
+mod bootstrap;
 pub mod clash_api;
 mod command;
 pub mod config;

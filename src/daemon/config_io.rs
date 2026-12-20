@@ -191,6 +191,34 @@ pub(super) fn commit_file_change(
     base: &Config,
     edited: &Config,
 ) -> anyhow::Result<Config> {
+    prepare_file_change(model, file, base, edited)?.save()
+}
+
+struct PreparedFile {
+    file: ConfigFile,
+    path: std::path::PathBuf,
+    expected: Option<Vec<u8>>,
+    merged: Config,
+}
+
+impl PreparedFile {
+    fn save(self) -> anyhow::Result<Config> {
+        crate::config::save_file_at_revision(
+            self.file,
+            &self.path,
+            &self.merged,
+            self.expected.as_deref(),
+        )?;
+        Ok(self.merged)
+    }
+}
+
+fn prepare_file_change(
+    model: &Model,
+    file: ConfigFile,
+    base: &Config,
+    edited: &Config,
+) -> anyhow::Result<PreparedFile> {
     anyhow::ensure!(
         !model.persistence_blocked(file),
         "{} previously failed to load",
@@ -216,8 +244,13 @@ pub(super) fn commit_file_change(
     )?;
     merged.settings.kill_switch = edited.settings.kill_switch;
     merged.normalize();
-    crate::config::save_file_at_revision(file, &path, &merged, expected.as_deref())?;
-    Ok(merged)
+    merged.validate_file(file)?;
+    Ok(PreparedFile {
+        file,
+        path,
+        expected,
+        merged,
+    })
 }
 
 pub(super) fn report_uncommitted_save(model: &mut Model) {
@@ -376,13 +409,45 @@ pub(super) fn commit_edited_routing(
     shared: &DaemonShared,
     base: crate::config::routing::RoutingEditBase,
     edited: Box<crate::config::routing::RoutingConfig>,
+    selected_mode: Option<String>,
 ) -> RoutingEditResult {
+    let settings = if let Some(mode) = &selected_mode {
+        let mut updated = model.config.clone();
+        updated.settings.geo_routing.set_mode(mode);
+        match prepare_file_change(model, ConfigFile::Settings, &model.config, &updated) {
+            Ok(settings) => Some(settings),
+            Err(error) => {
+                return RoutingEditResult::Failed {
+                    message: format!("{error:#}"),
+                };
+            }
+        }
+    } else {
+        None
+    };
     let commit = crate::paths::routing_path()
         .context("Failed to determine routing config path")
-        .and_then(|path| crate::config::routing::commit_edit_at(&path, &base, &edited));
+        .and_then(|path| {
+            crate::config::routing::commit_edit_with_mode(
+                &path,
+                &base,
+                &edited,
+                selected_mode.as_deref(),
+            )
+        });
     match commit {
         Ok(crate::config::routing::RoutingCommit::Saved(routing)) => {
-            for nested in crate::app::update::handle_routing_edit_saved(model, routing) {
+            let saved = match settings.map(PreparedFile::save).transpose() {
+                Ok(config) => config,
+                Err(error) => {
+                    return RoutingEditResult::Failed {
+                        message: format!(
+                            "routing.json saved, mode not applied. Retry Enter: {error:#}"
+                        ),
+                    };
+                }
+            };
+            for nested in crate::app::update::handle_routing_edit_saved(model, routing, saved) {
                 execute_daemon_effect(nested, tx, model, shared, false);
             }
             RoutingEditResult::Saved

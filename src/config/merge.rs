@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn merges_routing_modes_by_id_and_rule_sets_by_tag() {
-        let base = RoutingConfig::default();
+        let base = crate::test_helpers::migrated_routing();
         let mut current = base.clone();
         routing_mode(&mut current, "bypass_ru").name = "Russia".into();
         let mut work = base.rule_sets["geoip-ru"].clone();
@@ -462,6 +462,23 @@ mod tests {
     }
 
     #[test]
+    fn dns_changes_merge_per_role_and_conflict_on_the_same_role() {
+        let base = RoutingConfig::default();
+        let mut current = base.clone();
+        let mut edited = base.clone();
+        current.modes[0].dns.server_resolver = "quad9_doh".into();
+        edited.modes[0].dns.proxy = "google_doh".into();
+        let merged = merge_routing(&base, &current, &edited).unwrap();
+        assert_eq!(merged.modes[0].dns.server_resolver, "quad9_doh");
+        assert_eq!(merged.modes[0].dns.proxy, "google_doh");
+        current.modes[0].dns.proxy = "system_local".into();
+        assert_eq!(
+            merge_routing(&base, &current, &edited).unwrap_err(),
+            MergeError::Conflicts(vec!["modes[global].dns.proxy".into()])
+        );
+    }
+
+    #[test]
     fn rules_of_a_mode_changed_on_both_sides_conflict_as_a_whole() {
         let base = RoutingConfig::default();
         let mut current = base.clone();
@@ -477,7 +494,7 @@ mod tests {
 
     #[test]
     fn a_merge_that_breaks_routing_checks_is_refused() {
-        let base = RoutingConfig::default();
+        let base = crate::test_helpers::migrated_routing();
         let mut current = base.clone();
         current.rule_sets.remove("geosite-cn");
         current

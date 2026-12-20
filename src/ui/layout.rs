@@ -34,7 +34,6 @@ pub(crate) fn wheel_window(model: &Model, area: Rect) -> Option<(usize, usize)> 
         }
         Overlay::GeoRegions
         | Overlay::RoutingMode
-        | Overlay::DnsSettings
         | Overlay::SettingsMenu(crate::app::model::SettingsMenuPage::Routing) => {
             overlay::popup::selection_visible(area, rows.len())
         }

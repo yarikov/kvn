@@ -36,13 +36,12 @@ pub(in crate::app::update) fn on_connected(
             [
                 crate::singbox::config::dns_bypass_warning(p, settings, &model.routing),
                 crate::singbox::config::rule_order_dns_warning(
-                    p,
                     settings,
                     &model.routing,
                     &model.rule_set_states,
                 ),
                 crate::singbox::config::certificate_pin_warning(p),
-                crate::singbox::config::ech_dns_warning(p, settings),
+                crate::singbox::config::ech_dns_warning(p, settings, &model.routing),
             ]
             .into_iter()
             .flatten()
@@ -843,9 +842,13 @@ mod tests {
             ..TrojanConfig::default()
         });
         let mut model = model_with_profiles(vec![profile.clone()]);
-        model.config.settings.dns.current_preset = "system_local".into();
-        let warning =
-            crate::singbox::config::ech_dns_warning(&profile, &model.config.settings).unwrap();
+        model.routing.modes[0].dns.server_resolver = "system_local".into();
+        let warning = crate::singbox::config::ech_dns_warning(
+            &profile,
+            &model.config.settings,
+            &model.routing,
+        )
+        .unwrap();
 
         on_connected(&mut model, 1, profile.id, 0, None, Vec::new());
 
@@ -890,10 +893,10 @@ mod tests {
         let mut profile = Profile::new_vless("A".into(), "1.1.1.1".into(), 443, "u1".into());
         profile.config = ProtocolConfig::Http(Default::default());
         let mut model = model_with_profiles(vec![profile.clone()]);
-        let dns = &mut model.config.settings.dns;
-        dns.custom_presets = vec![CustomDnsPreset {
+        model.routing.dns_presets = vec![CustomDnsPreset {
             name: "plain".into(),
             servers: vec![DnsServer::Udp {
+                domain_resolver: None,
                 tag: "plain".into(),
                 server: "8.8.8.8".into(),
                 server_port: None,
@@ -901,7 +904,7 @@ mod tests {
             rules: vec![],
             final_server: "plain".into(),
         }];
-        dns.current_preset = "plain".into();
+        model.routing.modes[0].dns.proxy = "plain".into();
         let warning = crate::singbox::config::dns_bypass_warning(
             &profile,
             &model.config.settings,

@@ -54,58 +54,30 @@ fn rule_set_key(tag: &str) -> String {
     format!("{tag}.srs")
 }
 
-const GEOIP_RU: RuleSet = RuleSet::builtin(
-    "geoip-ru",
-    RuleSetKind::Geoip,
-    "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs",
-);
+pub(crate) static RULE_SETS: std::sync::LazyLock<Vec<RuleSet>> = std::sync::LazyLock::new(|| {
+    GeoRegion::ALL
+        .into_iter()
+        .flat_map(|region| {
+            let config = crate::config::routing::template(region);
+            config
+                .rule_sets
+                .keys()
+                .filter_map(|tag| config.rule_set(tag))
+        })
+        .collect()
+});
 
-const GEOSITE_CATEGORY_RU: RuleSet = RuleSet::builtin(
-    "geosite-category-ru",
-    RuleSetKind::Geosite,
-    "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs",
-);
-
-const GEOIP_CN: RuleSet = RuleSet::builtin(
-    "geoip-cn",
-    RuleSetKind::Geoip,
-    "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
-);
-
-const GEOSITE_CN: RuleSet = RuleSet::builtin(
-    "geosite-cn",
-    RuleSetKind::Geosite,
-    "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
-);
-
-const GEOIP_IR: RuleSet = RuleSet::builtin(
-    "geoip-ir",
-    RuleSetKind::Geoip,
-    "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ir.srs",
-);
-
-const GEOSITE_CATEGORY_IR: RuleSet = RuleSet::builtin(
-    "geosite-category-ir",
-    RuleSetKind::Geosite,
-    "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ir.srs",
-);
-
-pub(crate) const RULE_SETS: &[RuleSet] = &[
-    GEOIP_RU,
-    GEOSITE_CATEGORY_RU,
-    GEOIP_CN,
-    GEOSITE_CN,
-    GEOIP_IR,
-    GEOSITE_CATEGORY_IR,
-];
-
-pub(crate) fn region_rule_set_tags(region: GeoRegion) -> &'static [&'static str] {
-    match region {
-        GeoRegion::Global => &[],
-        GeoRegion::Ru => &["geosite-category-ru", "geoip-ru"],
-        GeoRegion::Cn => &["geosite-cn", "geoip-cn"],
-        GeoRegion::Ir => &["geosite-category-ir", "geoip-ir"],
-    }
+pub(crate) fn region_rule_set_tags(region: GeoRegion) -> Vec<&'static str> {
+    use crate::config::routing::{RuleMatch, template};
+    template(region)
+        .modes
+        .iter()
+        .flat_map(|m| &m.rules)
+        .filter_map(|rule| match &rule.matches {
+            RuleMatch::RuleSet(tag) => Some(tag.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -650,7 +622,7 @@ mod tests {
 
     #[test]
     fn every_rule_set_downloads_the_file_named_after_its_tag() {
-        for entry in RULE_SETS {
+        for entry in RULE_SETS.iter() {
             assert!(entry.url.starts_with("https://"), "{}", entry.url);
             assert!(entry.url.ends_with(&entry.key()), "{}", entry.url);
         }

@@ -1,0 +1,18 @@
+{
+  "schema_version": 2,
+  "rule_sets": {},
+  "modes": [
+    {
+      "id": "global",
+      "name": "Global",
+      "final": "proxy",
+      "dns": {
+        "proxy": "cloudflare_doh",
+        "direct": "cloudflare_doh",
+        "server_resolver": "cloudflare_doh",
+        "fakeip_enabled": false
+      },
+      "rules": []
+    }
+  ]
+}

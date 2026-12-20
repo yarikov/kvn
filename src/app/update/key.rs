@@ -1,6 +1,5 @@
 pub(super) mod confirm_delete;
 pub(super) mod confirm_disable;
-pub(super) mod dns;
 pub(super) mod ipc;
 pub(super) mod onboarding;
 pub(super) mod regions;
@@ -14,7 +13,6 @@ use crate::app::model::{HelpContext, HelpState, MainPaneFocus, Model, Overlay, S
 use confirm_delete::handle_confirm_delete;
 use confirm_disable::handle_confirm_disable;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use dns::handle_dns_settings;
 use onboarding::handle_onboarding;
 use regions::{handle_geo_region, handle_routing_mode};
 use settings_menu::handle_settings_menu;
@@ -47,7 +45,6 @@ pub(in crate::app::update) fn handle_key(model: &mut Model, key: KeyEvent) -> Ve
         Overlay::ConfirmDisable(target) => handle_confirm_disable(model, target, key),
         Overlay::RoutingMode => handle_routing_mode(model, key),
         Overlay::GeoRegions => handle_geo_region(model, key),
-        Overlay::DnsSettings => handle_dns_settings(model, key),
         Overlay::Onboarding(step) => handle_onboarding(model, step, key),
         Overlay::Support => vec![],
     }
@@ -76,7 +73,6 @@ fn open_help(model: &mut Model) {
         Overlay::ConfirmDisable(target) => HelpContext::ConfirmDisable(target),
         Overlay::RoutingMode => HelpContext::RoutingMode,
         Overlay::GeoRegions => HelpContext::GeoRegions,
-        Overlay::DnsSettings => HelpContext::DnsSettings,
         Overlay::Support => HelpContext::Support,
         Overlay::Onboarding(step) => HelpContext::Onboarding(step),
         Overlay::Help(_) => return,
@@ -222,16 +218,16 @@ mod tests {
     #[test]
     fn help_scrolls_and_restores_overlay_draft() {
         let mut model = model_with_profiles(vec![]);
-        model.overlay = Overlay::DnsSettings;
-        model.dns_selected = 1;
-        model.dns_preset_draft = Some("google_dot".to_string());
+        model.overlay = Overlay::SettingsMenu(crate::app::model::SettingsMenuPage::Routing);
+        model.settings_menu_selected = 1;
+        handle_key(&mut model, key('l'));
 
         handle_key(&mut model, key('?'));
         handle_key(&mut model, KeyEvent::from(KeyCode::Tab));
         assert!(matches!(
             model.overlay,
             Overlay::Help(HelpState {
-                context: HelpContext::DnsSettings,
+                context: HelpContext::SettingsMenu(crate::app::model::SettingsMenuPage::Routing),
                 selected: 1,
             })
         ));
@@ -239,14 +235,17 @@ mod tests {
         assert!(matches!(
             model.overlay,
             Overlay::Help(HelpState {
-                context: HelpContext::DnsSettings,
+                context: HelpContext::SettingsMenu(crate::app::model::SettingsMenuPage::Routing),
                 selected: 2,
             })
         ));
 
         handle_key(&mut model, key('?'));
-        assert_eq!(model.overlay, Overlay::DnsSettings);
-        assert_eq!(model.dns_selected, 1);
-        assert_eq!(model.dns_preset_draft, Some("google_dot".to_string()));
+        assert_eq!(
+            model.overlay,
+            Overlay::SettingsMenu(crate::app::model::SettingsMenuPage::Routing)
+        );
+        assert_eq!(model.settings_menu_selected, 1);
+        assert_eq!(model.shown_dns().proxy, "google_dot");
     }
 }

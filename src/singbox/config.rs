@@ -64,8 +64,21 @@ impl GeoAvailability {
     }
 }
 
-pub fn generate_test_config(profile: &Profile, socks_port: u16) -> anyhow::Result<Value> {
-    let outbounds = build_outbound(profile)?;
+pub fn generate_test_config(
+    profile: &Profile,
+    socks_port: u16,
+    input: RoutingInput<'_>,
+) -> anyhow::Result<Value> {
+    let mut outbounds = build_outbound(profile)?;
+    let dns = build_dns(
+        profile,
+        input,
+        &mut outbounds,
+        &HashMap::new(),
+        &[],
+        Outbound::Proxy,
+        true,
+    )?;
     Ok(json!({
         "log": { "level": "warn" },
         "inbounds": [{
@@ -75,7 +88,8 @@ pub fn generate_test_config(profile: &Profile, socks_port: u16) -> anyhow::Resul
             "listen_port": socks_port
         }],
         "outbounds": outbounds,
-        "route": { "final": "proxy", "default_mark": 666, "auto_detect_interface": true }
+        "dns":dns,
+        "route": { "final": "proxy", "default_mark": 666, "auto_detect_interface": true, "default_domain_resolver":resolver(&dns["final"]) }
     }))
 }
 
@@ -113,44 +127,44 @@ fn build_config(
 ) -> anyhow::Result<Value> {
     let settings = input.settings;
     let mut proxy_outbounds = build_outbound(profile)?;
-    proxy_outbounds.push(json!({ "type": "direct", "tag": "direct" }));
-    let active_dns = settings.dns.active().with_context(|| {
-        format!(
-            "dns.current_preset {:?} does not name a DNS preset",
-            settings.dns.current_preset
-        )
-    })?;
-    let upstreams = DnsUpstreams::new(active_dns, plan, profile);
-    let bootstrap = upstreams.bootstrap();
-    let resolvers = RouteResolvers {
-        default_domain: json!({
-            "server": bootstrap.tag,
-            "strategy": DNS_STRATEGY,
-        }),
-        destination: json!({
-            "server": upstreams.active.final_server,
-            "strategy": DNS_STRATEGY,
-        }),
-    };
-    let (route, rule_sets) = build_route(plan, resolvers, geo);
     let routed_rule_sets: RoutedRuleSets = plan
         .rule_sets()
         .filter(|rule_set| geo.path(rule_set).is_some())
         .map(|rule_set| (&*rule_set.tag, rule_set.kind))
         .collect();
+    let routes = domain_routes(plan, geo);
     let dns = build_dns(
-        &upstreams,
-        bootstrap,
+        profile,
+        input,
+        &mut proxy_outbounds,
         &routed_rule_sets,
-        &domain_routes(plan, geo),
-        &ech_dns_lookup_names(&proxy_outbounds),
-    );
-
+        &routes,
+        plan.final_outbound,
+        false,
+    )?;
+    let mode = input.routing.active_mode(settings);
+    let direct = if routes.iter().any(|(_, action)| *action == DIRECT)
+        || plan.final_outbound == Outbound::Direct
+    {
+        let active = input
+            .routing
+            .preset(&mode.dns, &mode.dns.direct)
+            .context("unknown direct DNS preset")?;
+        resolver(&json!(format!("direct-{}", active.final_server)))
+    } else {
+        resolver(&dns["final"])
+    };
+    proxy_outbounds.push(json!({"type":"direct","tag":"direct","domain_resolver":direct}));
+    let resolvers = RouteResolvers {
+        default_domain: direct,
+        destination: resolver(&dns["final"]),
+    };
+    let (route, rule_sets) = build_route(plan, resolvers, geo);
     let mut cache_file = json!({ "enabled": true });
     if let Some(path) = crate::paths::singbox_cache_path() {
         cache_file["path"] = json!(path.to_string_lossy());
     }
-    if upstreams.active.fakeip_catch_all {
+    if mode.dns.fakeip_enabled {
         cache_file["store_fakeip"] = json!(true);
     }
 
@@ -192,47 +206,149 @@ fn build_config(
 
 type RoutedRuleSets<'a> = HashMap<&'a str, RuleSetKind>;
 
-fn build_dns(
-    upstreams: &DnsUpstreams,
-    bootstrap: BootstrapResolver,
-    routed_rule_sets: &RoutedRuleSets,
-    domain_routes: &[DomainRoute],
-    ech_lookup_names: &[String],
-) -> Value {
-    let active = &upstreams.active;
-    let mut servers: Vec<Value> = active
+fn resolver(server: &Value) -> Value {
+    json!({"server":server,"strategy":DNS_STRATEGY})
+}
+
+fn role_servers(upstreams: &DnsUpstreams, bootstrap: Option<&str>) -> Vec<Value> {
+    upstreams
+        .active
         .servers
         .iter()
         .map(|server| {
-            build_dns_server(
+            let mut value = build_dns_server(
                 server,
-                upstreams.hostname_resolver(server, &bootstrap),
+                server.resolver().or(bootstrap),
                 upstreams.is_tunnelled(server),
-            )
+            );
+            if let Some(host) = upstreams.active.https_host
+                && server.tag() == upstreams.active.final_server
+            {
+                value["tls"] = json!({"enabled":true,"server_name":host});
+                value["headers"] = json!({"Host":host});
+            }
+            value
         })
-        .collect();
-    servers.extend(active.fakeip.as_ref().map(fakeip_server_value));
-    let active_rules = active_dns_rules(active, routed_rule_sets);
-    let ech_rule = ech_lookup_rule(ech_lookup_names, &bootstrap.tag);
-    let direct_destination_rules =
-        direct_destination_rules(domain_routes, &active.final_server, &bootstrap);
-    servers.extend(bootstrap.server);
-    let mut block = Map::new();
-    block.insert("servers".to_string(), Value::Array(servers));
+        .collect()
+}
 
-    let mut rules: Vec<Value> = ech_rule.into_iter().collect();
-    rules.extend(active_rules.iter().flat_map(|(idx, rule)| {
-        dns_rule_values(*idx, rule, &active.final_server, routed_rule_sets)
-    }));
-    rules.extend(fakeip_catch_all_rule(active, &active_rules));
-    rules.extend(direct_destination_rules);
-    if !rules.is_empty() {
-        block.insert("rules".to_string(), Value::Array(rules));
+fn site_rules(
+    active: &ActiveDns,
+    routed: &RoutedRuleSets,
+    scope: Option<&Map<String, Value>>,
+) -> Vec<Value> {
+    let mut rules = Vec::new();
+    for rule in active_dns_rules(active, routed) {
+        rules.extend(dns_rule_values(rule, &active.final_server, routed));
     }
+    rules.extend(fakeip_catch_all_rule(active));
+    if let Some(scope) = scope {
+        for rule in &mut rules {
+            let fields = rule.as_object_mut().unwrap();
+            let mut action = Map::new();
+            for key in ["server", "action", "disable_cache"] {
+                if let Some(value) = fields.remove(key) {
+                    action.insert(key.into(), value);
+                }
+            }
+            if fields.is_empty() {
+                *fields = scope.clone();
+            } else {
+                *rule = json!({"type":"logical","mode":"and","rules":[scope,fields]});
+            }
+            rule.as_object_mut().unwrap().extend(action);
+        }
+        rules.push(with_server(
+            Value::Object(scope.clone()),
+            &active.final_server,
+            false,
+        ));
+    }
+    rules
+}
 
-    block.insert("final".to_string(), json!(active.final_server));
-    block.insert("strategy".to_string(), json!(DNS_STRATEGY));
-    Value::Object(block)
+pub(super) fn bootstrap_dns(
+    profile: &Profile,
+    input: RoutingInput<'_>,
+) -> anyhow::Result<(Vec<Value>, String)> {
+    let dns = &input.routing.active_mode(input.settings).dns;
+    let mut bootstrap = input
+        .routing
+        .preset(dns, &dns.server_resolver)
+        .context("Unknown Bootstrap DNS preset")?
+        .bootstrap();
+    bootstrap.scope("bootstrap");
+    let bootstrap = DnsUpstreams::new(bootstrap, false, profile);
+    let servers = role_servers(&bootstrap, None);
+    Ok((servers, bootstrap.active.final_server))
+}
+
+fn build_dns(
+    profile: &Profile,
+    input: RoutingInput<'_>,
+    outbounds: &mut [Value],
+    routed: &RoutedRuleSets,
+    routes: &[DomainRoute],
+    final_outbound: Outbound,
+    probe: bool,
+) -> anyhow::Result<Value> {
+    let mode = &input.routing.active_mode(input.settings).dns;
+    let preset = |name: &str| {
+        input
+            .routing
+            .preset(mode, name)
+            .with_context(|| format!("Unknown DNS preset {name:?}"))
+    };
+    let (mut servers, bootstrap_tag) = bootstrap_dns(profile, input)?;
+    for outbound in outbounds.iter_mut() {
+        if outbound["server"]
+            .as_str()
+            .is_some_and(|s| s.parse::<IpAddr>().is_err())
+        {
+            outbound["domain_resolver"] = resolver(&json!(bootstrap_tag));
+        }
+    }
+    let mut rules: Vec<Value> = ech_lookup_rule(&ech_dns_lookup_names(outbounds), &bootstrap_tag)
+        .into_iter()
+        .collect();
+    let mut roles = HashMap::new();
+    let mut fakeip = None;
+    for (role, name) in [
+        (Outbound::Proxy, &mode.proxy),
+        (Outbound::Direct, &mode.direct),
+    ] {
+        if final_outbound != role && !routes.iter().any(|(_, action)| dns_role(*action) == role) {
+            continue;
+        }
+        let mut active = preset(name)?;
+        active.scope(role.tag());
+        if probe {
+            active.rules.clear();
+            active.fakeip = None;
+            active.fakeip_catch_all = false;
+        }
+        if let Some(server) = &active.fakeip {
+            fakeip = Some(fakeip_server_value(server));
+        }
+        let upstreams = DnsUpstreams::new(active, role == Outbound::Proxy, profile);
+        servers.extend(role_servers(&upstreams, Some(&bootstrap_tag)));
+        roles.insert(role, upstreams.active);
+    }
+    servers.extend(fakeip);
+    let count = routes
+        .iter()
+        .rposition(|(_, action)| dns_role(*action) != final_outbound)
+        .map_or(0, |i| i + 1);
+    for (scope, action) in routes.iter().take(count) {
+        rules.extend(site_rules(&roles[&dns_role(*action)], routed, Some(scope)));
+    }
+    let active = &roles[&final_outbound];
+    rules.extend(site_rules(active, routed, None));
+    let mut block = json!({"servers":servers,"final":active.final_server,"strategy":DNS_STRATEGY});
+    if !rules.is_empty() {
+        block["rules"] = Value::Array(rules);
+    }
+    Ok(block)
 }
 
 fn ech_dns_lookup_names(outbounds: &[Value]) -> Vec<String> {
@@ -260,6 +376,13 @@ type DomainRoute = (Map<String, Value>, RouteAction);
 
 const DIRECT: RouteAction = RouteAction::Outbound(Outbound::Direct);
 
+fn dns_role(action: RouteAction) -> Outbound {
+    match action {
+        RouteAction::Outbound(outbound) => outbound,
+        RouteAction::Reject => Outbound::Proxy,
+    }
+}
+
 fn domain_routes(plan: &RoutePlan, geo: &GeoAvailability) -> Vec<DomainRoute> {
     route_matches(plan, |rule_set| geo.path(rule_set).is_some())
         .into_iter()
@@ -268,58 +391,22 @@ fn domain_routes(plan: &RoutePlan, geo: &GeoAvailability) -> Vec<DomainRoute> {
         .collect()
 }
 
-fn direct_destination_rules(
-    domain_routes: &[DomainRoute],
-    final_server: &str,
-    bootstrap: &BootstrapResolver,
-) -> Vec<Value> {
-    if bootstrap.server.is_none() {
-        return Vec::new();
-    }
-    let mirrored_routes = domain_routes
-        .iter()
-        .rposition(|(_, action)| *action == DIRECT)
-        .map_or(0, |last_direct| last_direct + 1);
-    domain_routes[..mirrored_routes]
-        .iter()
-        .map(|(condition, action)| {
-            let server = if *action == DIRECT {
-                bootstrap.tag.as_str()
-            } else {
-                final_server
-            };
-            with_server(Value::Object(condition.clone()), server, false)
-        })
-        .collect()
-}
-
 fn active_dns_rules<'a>(
     active: &'a ActiveDns,
     routed_rule_sets: &RoutedRuleSets,
-) -> Vec<(usize, &'a DnsRule)> {
-    active
-        .rules
-        .iter()
-        .enumerate()
-        .filter(|(_, rule)| {
-            rule.rule_set
-                .iter()
-                .all(|tag| routed_rule_sets.contains_key(tag.as_str()))
-        })
-        .collect()
+) -> impl Iterator<Item = &'a DnsRule> {
+    active.rules.iter().filter(|rule| {
+        rule.rule_set
+            .iter()
+            .all(|tag| routed_rule_sets.contains_key(tag.as_str()))
+    })
 }
 
 const ADDRESS_QUERY_TYPES: [&str; 2] = ["A", "AAAA"];
 
-fn fakeip_catch_all_rule(active: &ActiveDns, active_rules: &[(usize, &DnsRule)]) -> Option<Value> {
+fn fakeip_catch_all_rule(active: &ActiveDns) -> Option<Value> {
     let fakeip = active.fakeip.as_ref().filter(|_| active.fakeip_catch_all)?;
     let fakeip_tag = fakeip.tag.as_str();
-    if active_rules
-        .iter()
-        .any(|(_, rule)| rule.server == fakeip_tag)
-    {
-        return None;
-    }
     Some(json!({
         "query_type": ADDRESS_QUERY_TYPES,
         "server": fakeip_tag,
@@ -332,16 +419,11 @@ struct DnsUpstreams {
     carries_udp: bool,
 }
 
-struct BootstrapResolver {
-    tag: String,
-    server: Option<Value>,
-}
-
 impl DnsUpstreams {
-    fn new(active: ActiveDns, plan: &RoutePlan, profile: &Profile) -> Self {
+    fn new(active: ActiveDns, through_proxy: bool, profile: &Profile) -> Self {
         Self {
             active,
-            through_proxy: plan.final_outbound == Outbound::Proxy,
+            through_proxy,
             carries_udp: proxy_carries_udp(&profile.config),
         }
     }
@@ -361,41 +443,6 @@ impl DnsUpstreams {
             .address()
             .is_some_and(|address| self.through_proxy && !is_local_address(address))
     }
-
-    fn bootstrap(&self) -> BootstrapResolver {
-        match self.active.final_server_entry() {
-            Some(final_server) if self.is_tunnelled(final_server) => {
-                let tag = self.active.unused_tag("bootstrap");
-                let mut server = dns_server_value(final_server);
-                server["tag"] = json!(tag);
-                if final_server.hostname().is_some()
-                    && let Some(local) = self.active.local_server_tag()
-                {
-                    server["domain_resolver"] = json!(local);
-                }
-                BootstrapResolver {
-                    tag,
-                    server: Some(server),
-                }
-            }
-            _ => BootstrapResolver {
-                tag: self.active.final_server.clone(),
-                server: None,
-            },
-        }
-    }
-
-    fn hostname_resolver<'b>(
-        &'b self,
-        server: &DnsServer,
-        bootstrap: &'b BootstrapResolver,
-    ) -> Option<&'b str> {
-        if server.tag() == bootstrap.tag {
-            self.active.local_server_tag()
-        } else {
-            Some(&bootstrap.tag)
-        }
-    }
 }
 
 const CERTIFICATE_FINGERPRINT_PIN_KEYS: [&str; 2] = ["pinSHA256", "pcs"];
@@ -413,10 +460,15 @@ pub fn certificate_pin_warning(profile: &Profile) -> Option<String> {
     ))
 }
 
-pub fn ech_dns_warning(profile: &Profile, settings: &Settings) -> Option<String> {
+pub fn ech_dns_warning(
+    profile: &Profile,
+    settings: &Settings,
+    routing: &RoutingConfig,
+) -> Option<String> {
     let outbounds = build_outbound(profile).ok()?;
     let name = ech_dns_lookup_names(&outbounds).into_iter().next()?;
-    let active = settings.dns.active()?;
+    let dns = &routing.active_mode(settings).dns;
+    let active = routing.preset(dns, &dns.server_resolver)?;
     let final_server = active.final_server_entry()?;
     let encrypted = matches!(
         final_server,
@@ -435,38 +487,48 @@ pub fn dns_bypass_warning(
     settings: &Settings,
     routing: &RoutingConfig,
 ) -> Option<String> {
-    let active = settings.dns.active()?;
-    let upstreams = DnsUpstreams::new(active, &RoutePlan::for_settings(settings, routing), profile);
+    let mode = routing.active_mode(settings);
+    let dns = &mode.dns;
+    let mut warnings = Vec::new();
+    if [
+        Some(&dns.proxy),
+        routing
+            .uses_direct_dns(mode, &mode.rules)
+            .then_some(&dns.direct),
+        Some(&dns.server_resolver),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|name| name == "system_local")
+    {
+        warnings
+            .push("System local resolves names outside the VPN using your system DNS".to_owned());
+    }
+    let active = routing.preset(dns, &dns.proxy)?;
+    let upstreams = DnsUpstreams::new(active, true, profile);
     let servers: Vec<String> = upstreams
         .udp_servers_kept_out_of_tunnel()
         .map(|server| format!("{:?} ({})", server.tag(), server.kind_label()))
         .collect();
-    (!servers.is_empty()).then(|| {
-        format!(
+    if !servers.is_empty() {
+        warnings.push(format!(
             "DNS server {} bypasses the VPN: the {} profile {:?} cannot carry UDP, so its queries are sent directly; use an https, tls or tcp DNS server to keep them in the tunnel",
             servers.join(", "),
             profile.protocol(),
             profile.name,
-        )
-    })
+        ));
+    }
+    (!warnings.is_empty()).then(|| warnings.join(". "))
 }
 
 pub fn rule_order_dns_warning(
-    profile: &Profile,
     settings: &Settings,
     routing: &RoutingConfig,
     states: &crate::geo::RuleSetStates,
 ) -> Option<String> {
-    let active = settings.dns.active()?;
-    if !active.fakeip_catch_all {
-        return None;
-    }
+    let dns = &routing.active_mode(settings).dns;
     let plan = RoutePlan::for_settings(settings, routing);
-    if DnsUpstreams::new(active, &plan, profile)
-        .bootstrap()
-        .server
-        .is_some()
-    {
+    if !dns.fakeip_enabled || plan.final_outbound != Outbound::Direct {
         return None;
     }
     let matches = route_matches(&plan, |rule_set| {
@@ -541,27 +603,32 @@ fn dns_server_value(server: &DnsServer) -> Value {
             tag,
             server,
             server_port,
+            ..
         } => server_with_port("udp", tag, server, *server_port, None),
         DnsServer::Tcp {
             tag,
             server,
             server_port,
+            ..
         } => server_with_port("tcp", tag, server, *server_port, None),
         DnsServer::Tls {
             tag,
             server,
             server_port,
+            ..
         } => server_with_port("tls", tag, server, *server_port, None),
         DnsServer::Https {
             tag,
             server,
             server_port,
             path,
+            ..
         } => server_with_port("https", tag, server, *server_port, Some(path.as_str())),
         DnsServer::Quic {
             tag,
             server,
             server_port,
+            ..
         } => server_with_port("quic", tag, server, *server_port, None),
     }
 }
@@ -587,7 +654,6 @@ fn server_with_port(
 }
 
 fn dns_rule_values(
-    idx: usize,
     rule: &DnsRule,
     pre_resolver: &str,
     routed_rule_sets: &RoutedRuleSets,
@@ -604,22 +670,20 @@ fn dns_rule_values(
             rule.disable_cache,
         )];
     }
-    let response_tag = format!("kvn-rule-{idx}");
-    let mut pre_resolve = Value::Object(any_domain_condition(
-        rule,
-        &domain_rule_sets,
-        &ADDRESS_QUERY_TYPES,
-    ));
-    pre_resolve["action"] = json!("evaluate");
-    pre_resolve["tag"] = json!(response_tag);
+    let condition = any_domain_condition(rule, &domain_rule_sets, &ADDRESS_QUERY_TYPES);
+    let mut evaluate = Value::Object(condition.clone());
+    evaluate["action"] = json!("evaluate");
+    let on_failure = json!({
+        "type":"logical", "mode":"and", "action":"respond",
+        "rules":[condition,{"match_response":true,"response_rcode":"NOERROR","invert":true}]
+    });
     let route_on_match = json!({
-        "match_response": response_tag,
-        "response_rcode": "NOERROR",
-        "rule_set": ip_rule_sets,
-        "action": "route",
+        "type":"logical", "mode":"and", "action":"route",
+        "rules":[condition,{"match_response":true,"rule_set":ip_rule_sets}]
     });
     vec![
-        with_server(pre_resolve, pre_resolver, rule.disable_cache),
+        with_server(evaluate, pre_resolver, rule.disable_cache),
+        on_failure,
         with_server(route_on_match, &rule.server, rule.disable_cache),
     ]
 }
@@ -2169,6 +2233,7 @@ mod tests {
 
     fn udp(tag: &str, server: &str) -> DnsServer {
         DnsServer::Udp {
+            domain_resolver: None,
             tag: tag.to_string(),
             server: server.to_string(),
             server_port: None,
@@ -2177,6 +2242,7 @@ mod tests {
 
     fn doh(tag: &str, server: &str) -> DnsServer {
         DnsServer::Https {
+            domain_resolver: None,
             tag: tag.to_string(),
             server: server.to_string(),
             server_port: None,
@@ -2199,6 +2265,7 @@ mod tests {
 
     fn active(servers: Vec<DnsServer>, final_server: &str) -> ActiveDns {
         ActiveDns {
+            https_host: None,
             servers,
             rules: Vec::new(),
             final_server: final_server.to_string(),
@@ -2245,20 +2312,25 @@ mod tests {
     }
 
     fn build(upstreams: &DnsUpstreams, routed_tags: &[&'static str]) -> Value {
-        build_dns(
-            upstreams,
-            upstreams.bootstrap(),
-            &routed(routed_tags),
-            &[],
-            &[],
-        )
+        let active = &upstreams.active;
+        let mut servers = role_servers(upstreams, Some("bootstrap"));
+        servers.extend(active.fakeip.as_ref().map(fakeip_server_value));
+        let rules = site_rules(active, &routed(routed_tags), None);
+        let mut value =
+            json!({"servers":servers,"final":active.final_server,"strategy":DNS_STRATEGY});
+        if !rules.is_empty() {
+            value["rules"] = Value::Array(rules);
+        }
+        value
     }
 
-    fn settings_with_preset(preset: CustomDnsPreset) -> Settings {
-        let mut settings = Settings::default();
-        settings.dns.current_preset = preset.name.clone();
-        settings.dns.custom_presets = vec![preset];
-        settings
+    fn routing_with_preset(preset: CustomDnsPreset) -> RoutingConfig {
+        let mut routing = RoutingConfig::default();
+        for mode in &mut routing.modes {
+            mode.dns.proxy = preset.name.clone();
+        }
+        routing.dns_presets.push(preset);
+        routing
     }
 
     fn custom_preset(
@@ -2308,7 +2380,7 @@ mod tests {
     #[test]
     fn build_route_only_ru_has_private_rule_and_final_direct() {
         let (route, _rule_sets) = build_route(
-            &RoutePlan::for_mode("only_ru", &RoutingConfig::default()),
+            &RoutePlan::for_mode("only_ru", &crate::test_helpers::migrated_routing()),
             default_resolver(),
             &GeoAvailability::all(),
         );
@@ -2332,7 +2404,7 @@ mod tests {
     #[test]
     fn build_route_only_cn_has_private_rule_and_final_direct() {
         let (route, _rule_sets) = build_route(
-            &RoutePlan::for_mode("only_cn", &RoutingConfig::default()),
+            &RoutePlan::for_mode("only_cn", &crate::test_helpers::migrated_routing()),
             default_resolver(),
             &GeoAvailability::all(),
         );
@@ -2365,6 +2437,7 @@ mod tests {
             vec![
                 local(),
                 DnsServer::Tls {
+                    domain_resolver: None,
                     tag: "google-dot".to_string(),
                     server: "8.8.8.8".to_string(),
                     server_port: Some(853),
@@ -2414,7 +2487,7 @@ mod tests {
     }
 
     #[test]
-    fn build_dns_does_not_duplicate_fakeip_rule_when_user_added_one() {
+    fn a_scoped_fakeip_rule_precedes_the_enabled_catch_all() {
         let user_rule = DnsRule {
             domain_suffix: vec!["example.com".to_string()],
             server: "fakeip".to_string(),
@@ -2423,7 +2496,8 @@ mod tests {
         let dns = with_fakeip(active(vec![local()], "local"), vec![user_rule]);
         let block = build(&direct(dns), &[]);
         let rules = block["rules"].as_array().unwrap();
-        assert_eq!(rules.len(), 1);
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[1]["query_type"], json!(["A", "AAAA"]));
         assert_eq!(rules[0]["domain_suffix"][0], "example.com");
         assert_eq!(rules[0]["server"], "fakeip");
     }
@@ -2508,65 +2582,40 @@ mod tests {
             &["geoip-ru", "geoip-cn", "geosite-category-ru"],
         );
 
-        assert_eq!(
-            block["rules"],
-            json!([
-                {
-                    "query_type": ["A", "AAAA"],
-                    "server": "remote",
-                    "action": "evaluate",
-                    "tag": "kvn-rule-0",
-                },
-                {
-                    "match_response": "kvn-rule-0",
-                    "response_rcode": "NOERROR",
-                    "rule_set": ["geoip-ru"],
-                    "action": "route",
-                    "server": "local",
-                },
-                {
-                    "type": "logical",
-                    "mode": "or",
-                    "rules": [
-                        {
-                            "domain": ["a.example"],
-                            "domain_suffix": ["b.example"],
-                            "query_type": ["A", "AAAA"],
-                        },
-                        {
-                            "rule_set": ["geosite-category-ru"],
-                            "query_type": ["A", "AAAA"],
-                        },
-                    ],
-                    "server": "remote",
-                    "disable_cache": true,
-                    "action": "evaluate",
-                    "tag": "kvn-rule-1",
-                },
-                {
-                    "match_response": "kvn-rule-1",
-                    "response_rcode": "NOERROR",
-                    "rule_set": ["geoip-ru", "geoip-cn"],
-                    "action": "route",
-                    "server": "local",
-                    "disable_cache": true,
-                },
-                {
-                    "rule_set": ["geosite-category-ru"],
-                    "query_type": ["A", "AAAA"],
-                    "action": "evaluate",
-                    "server": "remote",
-                    "tag": "kvn-rule-2",
-                },
-                {
-                    "match_response": "kvn-rule-2",
-                    "response_rcode": "NOERROR",
-                    "rule_set": ["geoip-ru"],
-                    "action": "route",
-                    "server": "local",
-                },
-            ])
-        );
+        let rules = block["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 9);
+        let conditions = [
+            json!({"query_type":["A","AAAA"]}),
+            json!({"type":"logical","mode":"or","rules":[
+                {"domain":["a.example"],"domain_suffix":["b.example"],"query_type":["A","AAAA"]},
+                {"rule_set":["geosite-category-ru"],"query_type":["A","AAAA"]}
+            ]}),
+            json!({"rule_set":["geosite-category-ru"],"query_type":["A","AAAA"]}),
+        ];
+        for (i, group) in rules.as_chunks::<3>().0.iter().enumerate() {
+            let mut evaluate = conditions[i].clone();
+            evaluate["action"] = json!("evaluate");
+            assert_eq!(group[0], with_server(evaluate, "remote", i == 1));
+            assert_eq!(
+                group[1],
+                json!({"type":"logical","mode":"and","action":"respond",
+                "rules":[conditions[i],{"match_response":true,"response_rcode":"NOERROR","invert":true}]})
+            );
+            let sets = if i == 1 {
+                vec!["geoip-ru", "geoip-cn"]
+            } else {
+                vec!["geoip-ru"]
+            };
+            assert_eq!(
+                group[2],
+                with_server(
+                    json!({"type":"logical","mode":"and","action":"route",
+                "rules":[conditions[i],{"match_response":true,"rule_set":sets}]}),
+                    "local",
+                    i == 1
+                )
+            );
+        }
     }
 
     #[test]
@@ -2577,9 +2626,9 @@ mod tests {
         );
         let block = build(&through_proxy(dns), &["geoip-ru"]);
         let rules = block["rules"].as_array().unwrap();
-        assert_eq!(rules.len(), 3);
+        assert_eq!(rules.len(), 4);
         assert_eq!(
-            rules[2],
+            rules[3],
             json!({ "query_type": ["A", "AAAA"], "server": "fakeip" })
         );
     }
@@ -2631,16 +2680,13 @@ mod tests {
     #[test]
     fn dns_upstreams_send_public_udp_servers_directly_on_a_profile_without_udp() {
         let doq = DnsServer::Quic {
+            domain_resolver: None,
             tag: "doq".into(),
             server: "94.140.14.14".into(),
             server_port: None,
         };
         let dns = active(vec![doh("remote", "1.1.1.1")], "remote");
-        let upstreams = DnsUpstreams::new(
-            dns,
-            &RoutePlan::for_mode("global", &RoutingConfig::default()),
-            &http_profile(),
-        );
+        let upstreams = DnsUpstreams::new(dns, true, &http_profile());
         assert!(upstreams.is_tunnelled(&doh("remote", "1.1.1.1")));
         for server in [udp("plain", "8.8.8.8"), doq] {
             assert!(!upstreams.is_tunnelled(&server), "{server:?}");
@@ -2651,25 +2697,17 @@ mod tests {
     fn dns_bypass_warning_names_public_udp_servers_a_profile_cannot_tunnel() {
         let preset =
             |server| custom_preset(vec![doh("remote", "1.1.1.1"), server], vec![], "remote");
-        let public = settings_with_preset(preset(udp("plain", "8.8.8.8")));
-        let warning =
-            dns_bypass_warning(&http_profile(), &public, &RoutingConfig::default()).unwrap();
+        let public = routing_with_preset(preset(udp("plain", "8.8.8.8")));
+        let settings = Settings::default();
+        let warning = dns_bypass_warning(&http_profile(), &settings, &public).unwrap();
         assert!(warning.contains("\"plain\" (UDP)"), "{warning}");
         assert!(warning.contains("http"), "{warning}");
-
-        let lan = settings_with_preset(preset(udp("router", "192.168.1.1")));
-        let mut only = public.clone();
-        only.geo_routing.set_mode("only_ru");
-        for (profile, settings) in [
-            (http_profile(), &lan),
-            (http_profile(), &only),
-            (test_profile(), &public),
-        ] {
-            assert_eq!(
-                dns_bypass_warning(&profile, settings, &RoutingConfig::default()),
-                None
-            );
-        }
+        let lan = routing_with_preset(preset(udp("router", "192.168.1.1")));
+        assert_eq!(dns_bypass_warning(&http_profile(), &settings, &lan), None);
+        assert_eq!(
+            dns_bypass_warning(&test_profile(), &settings, &public),
+            None
+        );
     }
 
     #[test]
@@ -2714,49 +2752,20 @@ mod tests {
     #[test]
     fn ech_dns_warning_names_an_unencrypted_lookup() {
         let doh = Settings::default();
-        let mut plain = Settings::default();
-        plain.dns.current_preset = "system_local".into();
-        assert_eq!(ech_dns_warning(&trojan_with_ech(Vec::new()), &doh), None);
+        let mut routing = RoutingConfig::default();
         assert_eq!(
-            ech_dns_warning(&trojan_with_ech(vec!["pem".into()]), &plain),
+            ech_dns_warning(&trojan_with_ech(Vec::new()), &doh, &routing),
+            None
+        );
+        routing.modes[0].dns.server_resolver = "system_local".into();
+        assert_eq!(
+            ech_dns_warning(&trojan_with_ech(vec!["pem".into()]), &doh, &routing),
             None
         );
         assert!(
-            ech_dns_warning(&trojan_with_ech(Vec::new()), &plain)
+            ech_dns_warning(&trojan_with_ech(Vec::new()), &doh, &routing)
                 .unwrap()
-                .starts_with(
-                    "ECH config for \"ech.example\" is looked up over unencrypted DNS (local)"
-                )
-        );
-    }
-
-    #[test]
-    fn build_dns_sends_the_ech_lookup_to_the_direct_bootstrap_first() {
-        let ech_rule = |dns: ActiveDns| {
-            let upstreams = through_proxy(dns);
-            build_dns(
-                &upstreams,
-                upstreams.bootstrap(),
-                &routed(&["geoip-ru"]),
-                &[],
-                &["ech.example".to_string()],
-            )["rules"][0]
-                .clone()
-        };
-        assert_eq!(
-            ech_rule(active(vec![doh("remote", "1.1.1.1")], "remote")),
-            json!({ "query_type": ["HTTPS"], "domain": ["ech.example"], "server": "bootstrap" })
-        );
-
-        let mut with_ip_rule_set = active(vec![local(), doh("remote", "1.1.1.1")], "remote");
-        with_ip_rule_set.rules = vec![DnsRule {
-            rule_set: vec!["geoip-ru".into()],
-            server: "local".into(),
-            ..Default::default()
-        }];
-        assert_eq!(
-            ech_rule(with_ip_rule_set),
-            json!({ "query_type": ["HTTPS"], "domain": ["ech.example"], "server": "bootstrap" })
+                .contains("unencrypted DNS (local)")
         );
     }
 
@@ -2787,102 +2796,78 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_is_a_direct_copy_of_a_tunnelled_final_server() {
-        let without_local = active(vec![doh("remote", "1.1.1.1")], "remote");
-        let bootstrap = through_proxy(without_local).bootstrap();
-        assert_eq!(bootstrap.tag, "bootstrap");
-        let server = bootstrap.server.unwrap();
-        assert_eq!(server["server"], "1.1.1.1");
-        assert!(server.get("detour").is_none());
-
-        let hostname = active(vec![local(), doh("remote", "dns.google")], "remote");
-        let server = through_proxy(hostname).bootstrap().server.unwrap();
-        assert_eq!(server["domain_resolver"], "local");
-
-        let taken = active(
-            vec![doh("remote", "1.1.1.1"), udp("bootstrap", "9.9.9.9")],
-            "remote",
+    fn probes_resolve_only_the_vpn_and_its_ech_with_the_active_bootstrap_chain() {
+        let mut settings = Settings::default();
+        settings.geo_routing.set_mode("bypass_ru");
+        let mut routing = RoutingConfig {
+            dns_presets: serde_json::from_value(json!([{"name":"named","servers":[
+            {"type":"tcp","tag":"base","server":"1.0.0.1"},
+            {"type":"https","tag":"remote","server":"dns.example","domain_resolver":"base"},
+            {"type":"local","tag":"unused"}
+        ],"rules":[{"server":"unused","domain":["ech.example"]}],"final_server":"remote"}]))
+            .unwrap(),
+            ..RoutingConfig::default()
+        };
+        routing.modes[1].dns.server_resolver = "named".into();
+        routing.modes[1].dns.fakeip_enabled = true;
+        let input = RoutingInput {
+            settings: &settings,
+            routing: &routing,
+        };
+        let mut profile = trojan_with_ech(Vec::new());
+        profile.address = "vpn.example".into();
+        let config = generate_test_config(&profile, 1080, input).unwrap();
+        let dns = &config["dns"];
+        assert_eq!(
+            config["outbounds"][0]["domain_resolver"]["server"],
+            "bootstrap-remote"
         );
-        assert_eq!(through_proxy(taken).bootstrap().tag, "bootstrap-2");
+        assert_eq!(dns["servers"][1]["domain_resolver"], "bootstrap-base");
+        assert_eq!(
+            dns["rules"],
+            json!([{"domain":["ech.example"],"query_type":["HTTPS"],"server":"bootstrap-remote"}])
+        );
+        assert_eq!(dns["final"], "proxy-remote");
+        assert!(!dns.to_string().contains("unused"));
+        assert!(!dns.to_string().contains("fakeip"));
+        let ip = generate_test_config(&test_profile(), 1080, input).unwrap();
+        assert!(ip["outbounds"][0].get("domain_resolver").is_none());
+        assert!(ip["dns"].get("rules").is_none());
     }
 
     #[test]
-    fn bootstrap_is_the_final_server_itself_when_it_stays_direct() {
-        for dns in [
-            active(vec![local()], "local"),
-            active(vec![udp("router", "192.168.1.1")], "router"),
-        ] {
-            let final_server = dns.final_server.clone();
-            let bootstrap = through_proxy(dns).bootstrap();
-            assert_eq!(bootstrap.tag, final_server);
-            assert!(bootstrap.server.is_none());
-        }
-    }
-
-    fn domain_route(key: &str, values: Value, outbound: Outbound) -> DomainRoute {
-        (
-            Map::from_iter([(key.to_string(), values)]),
-            RouteAction::Outbound(outbound),
+    fn dns_roles_follow_overlapping_domains_and_use_distinct_tags() {
+        let mut routing = RoutingConfig::default();
+        user_rules(
+            &mut routing,
+            json!([{"domain":"vpn.example.com","route":"proxy"},{"domain":"example.com","route":"direct"}]),
+        );
+        let dns = &mut routing.modes[0].dns;
+        dns.server_resolver = "quad9_doh".into();
+        dns.direct = "yandex_doh".into();
+        let config = generate_config(
+            &test_profile(),
+            RoutingInput {
+                settings: &Settings::default(),
+                routing: &routing,
+            },
+            &GeoAvailability::all(),
+            TEST_CLASH_PORT,
+            false,
         )
-    }
-
-    #[test]
-    fn direct_destination_rules_mirror_domain_routes_up_to_the_last_direct_one() {
-        let bootstrap = through_proxy(active(vec![doh("remote", "1.1.1.1")], "remote")).bootstrap();
-        let routes = [
-            domain_route("rule_set", json!(["geosite-cn"]), Outbound::Proxy),
-            domain_route("domain_suffix", json!(["corp.example"]), Outbound::Direct),
-            domain_route("rule_set", json!(["geosite-category-ru"]), Outbound::Direct),
-            domain_route("rule_set", json!(["geosite-category-ir"]), Outbound::Proxy),
-        ];
+        .unwrap();
         assert_eq!(
-            direct_destination_rules(&routes, "remote", &bootstrap),
-            vec![
-                json!({ "rule_set": ["geosite-cn"], "server": "remote" }),
-                json!({ "domain_suffix": ["corp.example"], "server": "bootstrap" }),
-                json!({ "rule_set": ["geosite-category-ru"], "server": "bootstrap" }),
-            ]
-        );
-        assert!(direct_destination_rules(&routes[3..], "remote", &bootstrap).is_empty());
-    }
-
-    #[test]
-    fn direct_destination_rules_are_empty_when_the_final_server_stays_direct() {
-        let bootstrap = through_proxy(active(vec![local()], "local")).bootstrap();
-        let routes = [domain_route(
-            "rule_set",
-            json!(["geosite-category-ru"]),
-            Outbound::Direct,
-        )];
-        assert!(direct_destination_rules(&routes, "local", &bootstrap).is_empty());
-    }
-
-    #[test]
-    fn build_dns_puts_direct_destination_rules_after_the_fakeip_catch_all() {
-        let mut dns = active(vec![doh("remote", "1.1.1.1")], "remote");
-        dns.fakeip = Some(FakeIpServer {
-            tag: "fakeip".to_string(),
-            ranges: Default::default(),
-        });
-        dns.fakeip_catch_all = true;
-        let upstreams = through_proxy(dns);
-        let block = build_dns(
-            &upstreams,
-            upstreams.bootstrap(),
-            &RoutedRuleSets::new(),
-            &[domain_route(
-                "rule_set",
-                json!(["geosite-category-ru"]),
-                Outbound::Direct,
-            )],
-            &[],
-        );
-        assert_eq!(
-            block["rules"],
+            config["dns"]["rules"],
             json!([
-                { "query_type": ["A", "AAAA"], "server": "fakeip" },
-                { "rule_set": ["geosite-category-ru"], "server": "bootstrap" },
+                {"domain_suffix":["vpn.example.com"],"server":"proxy-remote"},
+                {"domain_suffix":["example.com"],"server":"direct-remote"}
             ])
+        );
+        assert_eq!(config["dns"]["servers"][0]["server"], "9.9.9.9");
+        assert_eq!(config["dns"]["final"], "proxy-remote");
+        assert_eq!(
+            config["route"]["default_domain_resolver"]["server"],
+            "direct-remote"
         );
     }
 
@@ -2903,7 +2888,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             config["dns"]["rules"],
-            json!([{ "rule_set": ["geosite-category-ru"], "server": "bootstrap" }])
+            json!([{ "rule_set": ["geosite-category-ru"], "server": "direct-remote" }])
         );
     }
 
@@ -2920,33 +2905,16 @@ mod tests {
         let block = build(&through_proxy(dns), &[]);
         let servers = block["servers"].as_array().unwrap();
         let tags: Vec<&str> = servers.iter().map(|s| s["tag"].as_str().unwrap()).collect();
-        assert_eq!(tags, ["local", "remote", "router", "bootstrap"]);
+        assert_eq!(tags, ["local", "remote", "router"]);
         assert_eq!(servers[1]["detour"], "proxy");
         assert_eq!(servers[1]["domain_resolver"], "bootstrap");
         assert!(servers[2].get("detour").is_none());
-        assert_eq!(servers[3]["domain_resolver"], "local");
-    }
-
-    #[test]
-    fn build_dns_resolves_a_direct_hostname_final_server_through_local() {
-        let dns = active(
-            vec![
-                local(),
-                doh("remote", "dns.google"),
-                doh("other", "dns.quad9.net"),
-            ],
-            "remote",
-        );
-        let block = build(&direct(dns), &[]);
-        let servers = block["servers"].as_array().unwrap();
-        assert_eq!(servers.len(), 3);
-        assert_eq!(servers[1]["domain_resolver"], "local");
-        assert_eq!(servers[2]["domain_resolver"], "remote");
     }
 
     #[test]
     fn build_dns_server_resolves_hostnames_through_the_given_server() {
         let hostname = DnsServer::Https {
+            domain_resolver: None,
             tag: "remote".to_string(),
             server: "dns.google".to_string(),
             server_port: None,
@@ -2957,6 +2925,7 @@ mod tests {
             "local"
         );
         let ip = DnsServer::Https {
+            domain_resolver: None,
             tag: "remote".to_string(),
             server: "1.1.1.1".to_string(),
             server_port: None,
@@ -2971,7 +2940,8 @@ mod tests {
 
     #[test]
     fn generated_config_routes_dns_rules_only_with_their_rule_sets() {
-        let mut settings = settings_with_preset(custom_preset(
+        let mut settings = Settings::default();
+        let routing = routing_with_preset(custom_preset(
             vec![local(), doh("remote", "1.1.1.1")],
             vec![rule_set_rule("geosite-category-ru", "local")],
             "remote",
@@ -2982,7 +2952,7 @@ mod tests {
                 &test_profile(),
                 RoutingInput {
                     settings: &settings,
-                    routing: &RoutingConfig::default(),
+                    routing: &routing,
                 },
                 &GeoAvailability::all(),
                 TEST_CLASH_PORT,
@@ -2997,13 +2967,14 @@ mod tests {
 
     #[test]
     fn generated_config_sets_store_fakeip_when_enabled() {
-        let mut settings = Settings::default();
-        settings.dns.fakeip_enabled = true;
+        let settings = Settings::default();
+        let mut routing = RoutingConfig::default();
+        routing.modes[0].dns.fakeip_enabled = true;
         let config = generate_config(
             &test_profile(),
             RoutingInput {
                 settings: &settings,
-                routing: &RoutingConfig::default(),
+                routing: &routing,
             },
             &GeoAvailability::all(),
             TEST_CLASH_PORT,
@@ -3066,7 +3037,8 @@ mod tests {
 
     #[test]
     fn generated_config_uses_the_active_custom_preset() {
-        let settings = settings_with_preset(custom_preset(
+        let settings = Settings::default();
+        let routing = routing_with_preset(custom_preset(
             vec![local(), doh("quad9", "9.9.9.9")],
             Vec::new(),
             "quad9",
@@ -3075,34 +3047,28 @@ mod tests {
             &test_profile(),
             RoutingInput {
                 settings: &settings,
-                routing: &RoutingConfig::default(),
+                routing: &routing,
             },
             &GeoAvailability::all(),
             TEST_CLASH_PORT,
             false,
         )
         .unwrap();
-        assert_eq!(config["dns"]["final"], "quad9");
+        assert_eq!(config["dns"]["final"], "proxy-quad9");
         let servers = config["dns"]["servers"].as_array().unwrap();
-        assert_eq!(servers[1]["detour"], "proxy");
-        assert_eq!(
-            config["route"]["default_domain_resolver"]["server"],
-            "bootstrap"
-        );
-        assert_eq!(servers[2]["tag"], "bootstrap");
-        assert_eq!(servers[2]["server"], "9.9.9.9");
-        assert!(servers[2].get("detour").is_none());
+        assert_eq!(servers.last().unwrap()["detour"], "proxy");
+        assert_eq!(servers[0]["server"], "1.1.1.1");
     }
 
     #[test]
-    fn generated_config_keeps_dns_direct_when_only_matching_traffic_is_tunnelled() {
+    fn only_mode_tunnels_dns_for_matching_domains() {
         let mut settings = Settings::default();
         settings.geo_routing.set_mode("only_ru");
         let config = generate_config(
             &test_profile(),
             RoutingInput {
                 settings: &settings,
-                routing: &RoutingConfig::default(),
+                routing: &crate::test_helpers::migrated_routing(),
             },
             &GeoAvailability::all(),
             TEST_CLASH_PORT,
@@ -3110,12 +3076,9 @@ mod tests {
         )
         .unwrap();
         let servers = config["dns"]["servers"].as_array().unwrap();
-        assert_eq!(servers.len(), 2);
-        assert!(servers.iter().all(|server| server.get("detour").is_none()));
-        assert_eq!(
-            config["route"]["default_domain_resolver"]["server"],
-            "remote"
-        );
+        assert!(servers.iter().any(|server| server["detour"] == "proxy"));
+        assert_eq!(config["dns"]["final"], "direct-remote");
+        assert_eq!(config["dns"]["rules"][0]["server"], "proxy-remote");
     }
 
     #[test]
@@ -3139,7 +3102,7 @@ mod tests {
     #[test]
     fn build_route_only_ir_has_private_rule_and_final_direct() {
         let (route, rule_sets) = build_route(
-            &RoutePlan::for_mode("only_ir", &RoutingConfig::default()),
+            &RoutePlan::for_mode("only_ir", &crate::test_helpers::migrated_routing()),
             default_resolver(),
             &GeoAvailability::all(),
         );
@@ -3169,7 +3132,7 @@ mod tests {
                 &test_profile(),
                 RoutingInput {
                     settings: &settings,
-                    routing: &RoutingConfig::default(),
+                    routing: &crate::test_helpers::migrated_routing(),
                 },
                 &GeoAvailability::default(),
                 TEST_CLASH_PORT,
@@ -3187,27 +3150,38 @@ mod tests {
     fn a_regional_mode_without_its_files_falls_back_by_its_own_default() {
         let missing = GeoAvailability::default();
         assert_eq!(
-            missing.routing_fallback(&RoutePlan::for_mode("bypass_cn", &RoutingConfig::default())),
+            missing.routing_fallback(&RoutePlan::for_mode(
+                "bypass_cn",
+                &crate::test_helpers::migrated_routing()
+            )),
             Some(RoutingFallback::Global)
         );
         assert_eq!(
-            missing.routing_fallback(&RoutePlan::for_mode("only_ir", &RoutingConfig::default())),
+            missing.routing_fallback(&RoutePlan::for_mode(
+                "only_ir",
+                &crate::test_helpers::migrated_routing()
+            )),
             Some(RoutingFallback::Direct)
         );
         assert_eq!(
-            missing.routing_fallback(&RoutePlan::for_mode("global", &RoutingConfig::default())),
+            missing.routing_fallback(&RoutePlan::for_mode(
+                "global",
+                &crate::test_helpers::migrated_routing()
+            )),
             None
         );
         assert_eq!(
             missing.routing_fallback(&RoutePlan::for_mode(
                 "only_global",
-                &RoutingConfig::default()
+                &crate::test_helpers::migrated_routing()
             )),
             None
         );
         assert_eq!(
-            GeoAvailability::all()
-                .routing_fallback(&RoutePlan::for_mode("only_ir", &RoutingConfig::default())),
+            GeoAvailability::all().routing_fallback(&RoutePlan::for_mode(
+                "only_ir",
+                &crate::test_helpers::migrated_routing()
+            )),
             None
         );
     }
@@ -3277,7 +3251,7 @@ mod tests {
             ("bypass_ru", "proxy", "direct"),
             ("only_ru", "direct", "proxy"),
         ] {
-            let mut routing = RoutingConfig::default();
+            let mut routing = crate::test_helpers::migrated_routing();
             let definition = routing.modes.iter_mut().find(|m| m.id == mode).unwrap();
             definition.rules.extend(
                 serde_json::from_value::<Vec<crate::config::routing::ModeRule>>(json!([
@@ -3320,7 +3294,7 @@ mod tests {
 
     #[test]
     fn rule_order_dns_warning_names_tunnelled_and_blocked_names_below_a_direct_resolve() {
-        let mut routing = RoutingConfig::default();
+        let mut routing = crate::test_helpers::migrated_routing();
         let only_ru = routing
             .modes
             .iter_mut()
@@ -3331,7 +3305,7 @@ mod tests {
         );
         let mut settings = Settings::default();
         settings.geo_routing.set_mode("only_ru");
-        settings.dns.fakeip_enabled = true;
+        only_ru.dns.fakeip_enabled = true;
         let present: crate::geo::RuleSetStates =
             crate::test_helpers::region_rule_sets(crate::config::profile::GeoRegion::Ru)
                 .into_iter()
@@ -3347,7 +3321,7 @@ mod tests {
                 .collect();
         let warning =
             |settings: &Settings, routing: &RoutingConfig, states: &crate::geo::RuleSetStates| {
-                rule_order_dns_warning(&test_profile(), settings, routing, states)
+                rule_order_dns_warning(settings, routing, states)
             };
 
         let expected = Some(
@@ -3364,9 +3338,15 @@ mod tests {
         assert_eq!(warning(&settings, &blocked, &present).as_deref(), expected);
         let missing = crate::geo::RuleSetStates::new();
         assert_eq!(warning(&settings, &routing, &missing), None);
-        let mut without_fakeip = settings.clone();
-        without_fakeip.dns.fakeip_enabled = false;
-        assert_eq!(warning(&without_fakeip, &routing, &present), None);
+        let mut without_fakeip = routing.clone();
+        without_fakeip
+            .modes
+            .iter_mut()
+            .find(|mode| mode.id == "only_ru")
+            .unwrap()
+            .dns
+            .fakeip_enabled = false;
+        assert_eq!(warning(&settings, &without_fakeip, &present), None);
         let mut bypass = settings.clone();
         bypass.geo_routing.set_mode("bypass_ru");
         let bypass_ru = routing
@@ -3543,6 +3523,7 @@ mod tests {
     #[test]
     fn dns_server_value_emits_udp_and_tcp_with_optional_port() {
         let udp = dns_server_value(&DnsServer::Udp {
+            domain_resolver: None,
             tag: "u".to_string(),
             server: "1.1.1.1".to_string(),
             server_port: Some(53),
@@ -3550,6 +3531,7 @@ mod tests {
         assert_eq!(udp["type"], "udp");
         assert_eq!(udp["server_port"], 53);
         let udp_no_port = dns_server_value(&DnsServer::Udp {
+            domain_resolver: None,
             tag: "u".to_string(),
             server: "1.1.1.1".to_string(),
             server_port: None,
@@ -3557,6 +3539,7 @@ mod tests {
         assert!(udp_no_port.get("server_port").is_none());
 
         let tcp = dns_server_value(&DnsServer::Tcp {
+            domain_resolver: None,
             tag: "t".to_string(),
             server: "1.1.1.1".to_string(),
             server_port: None,
@@ -3567,6 +3550,7 @@ mod tests {
     #[test]
     fn dns_server_value_emits_quic_shape() {
         let v = dns_server_value(&DnsServer::Quic {
+            domain_resolver: None,
             tag: "q".to_string(),
             server: "9.9.9.9".to_string(),
             server_port: Some(853),
@@ -3587,7 +3571,7 @@ mod tests {
     }
 
     fn plain_rule(rule: &DnsRule) -> Value {
-        dns_rule_values(0, rule, "final", &RoutedRuleSets::new()).remove(0)
+        dns_rule_values(rule, "final", &RoutedRuleSets::new()).remove(0)
     }
 
     #[test]
@@ -3646,7 +3630,15 @@ mod tests {
     #[test]
     fn generate_test_config_has_socks_inbound_on_given_port() {
         let profile = test_profile();
-        let cfg = generate_test_config(&profile, 12345).unwrap();
+        let cfg = generate_test_config(
+            &profile,
+            12345,
+            RoutingInput {
+                settings: &Settings::default(),
+                routing: &RoutingConfig::default(),
+            },
+        )
+        .unwrap();
         let inbounds = cfg["inbounds"].as_array().unwrap();
         assert_eq!(inbounds.len(), 1);
         assert_eq!(inbounds[0]["type"], "socks");
@@ -3657,23 +3649,47 @@ mod tests {
     #[test]
     fn generate_test_config_log_level_is_warn() {
         let profile = test_profile();
-        let cfg = generate_test_config(&profile, 9999).unwrap();
+        let cfg = generate_test_config(
+            &profile,
+            9999,
+            RoutingInput {
+                settings: &Settings::default(),
+                routing: &RoutingConfig::default(),
+            },
+        )
+        .unwrap();
         assert_eq!(cfg["log"]["level"], "warn");
     }
 
     #[test]
     fn generate_test_config_includes_profile_outbound() {
         let profile = test_profile();
-        let cfg = generate_test_config(&profile, 9999).unwrap();
+        let cfg = generate_test_config(
+            &profile,
+            9999,
+            RoutingInput {
+                settings: &Settings::default(),
+                routing: &RoutingConfig::default(),
+            },
+        )
+        .unwrap();
         let outbounds = cfg["outbounds"].as_array().unwrap();
         assert!(!outbounds.is_empty());
         assert!(outbounds.iter().any(|o| o["tag"] == "proxy"));
     }
 
     #[test]
-    fn generate_test_config_has_route_to_proxy_and_no_dns() {
+    fn generate_test_config_resolves_the_server_separately_from_the_probe() {
         let profile = test_profile();
-        let cfg = generate_test_config(&profile, 9999).unwrap();
+        let cfg = generate_test_config(
+            &profile,
+            9999,
+            RoutingInput {
+                settings: &Settings::default(),
+                routing: &RoutingConfig::default(),
+            },
+        )
+        .unwrap();
         assert_eq!(
             cfg["route"]["final"], "proxy",
             "route must send traffic to proxy outbound"
@@ -3688,9 +3704,7 @@ mod tests {
             Some(true),
             "auto_detect_interface needed to bypass TUN via SO_BINDTODEVICE"
         );
-        assert!(
-            cfg.get("dns").is_none(),
-            "no dns section needed in test config"
-        );
+        assert_eq!(cfg["dns"]["final"], "proxy-remote");
+        assert_eq!(cfg["dns"]["servers"][0]["tag"], "bootstrap-remote");
     }
 }

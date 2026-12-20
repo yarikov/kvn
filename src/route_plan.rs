@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn only_tunnels_the_region_and_falls_back_to_direct() {
-        let plan = RoutePlan::for_mode("only_cn", &RoutingConfig::default());
+        let plan = RoutePlan::for_mode("only_cn", &crate::test_helpers::migrated_routing());
         assert_eq!(
             described(&plan),
             labelled([
@@ -286,11 +286,14 @@ mod tests {
     #[test]
     fn active_rule_sets_are_those_of_the_active_mode() {
         let mut settings = Settings::default();
-        assert!(active_rule_sets(&settings, &RoutingConfig::default()).is_empty());
+        assert!(active_rule_sets(&settings, &crate::test_helpers::migrated_routing()).is_empty());
 
         settings.geo_routing.set_mode("only_ir");
         assert_eq!(
-            tags(active_rule_sets(&settings, &RoutingConfig::default())),
+            tags(active_rule_sets(
+                &settings,
+                &crate::test_helpers::migrated_routing()
+            )),
             ["geosite-category-ir", "geoip-ir"]
         );
     }

@@ -340,9 +340,6 @@ fn apply_snapshot(model: &mut Model, snapshot: crate::app::msg::StateSnapshot) {
     model.main_pane_focus = snapshot.main_pane_focus;
     model.routing_selected = snapshot.routing_selected;
     model.geo_region_selected = snapshot.geo_region_selected;
-    model.dns_selected = snapshot.dns_selected;
-    model.dns_preset_draft = snapshot.dns_preset_draft.clone();
-    model.dns_fakeip_draft = snapshot.dns_fakeip_draft;
     model.theme_draft = snapshot.theme_draft.clone();
     model.onboarding.awaiting = snapshot.onboarding_awaiting;
     model.onboarding.include_omarchy_card = snapshot.onboarding_omarchy;

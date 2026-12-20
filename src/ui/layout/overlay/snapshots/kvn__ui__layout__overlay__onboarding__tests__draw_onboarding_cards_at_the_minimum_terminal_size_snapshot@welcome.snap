@@ -16,5 +16,5 @@ expression: "snapshot_terminal(&model, MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT)"
 │      │                        󰌑 start                       │      │
 │      └──────────────────────────────────────────────────────┘      │
 └────────────────────────────────────────────────────────────────────┘
- DISCONNECTED                             DoH  Global    (off) never 
+ DISCONNECTED                                  Global    (off) never 
 [70x15]

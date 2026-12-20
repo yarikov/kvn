@@ -148,7 +148,7 @@ fn edits_settings_file(overlay: &Overlay) -> bool {
         overlay,
         Overlay::SettingsMenu(
             SettingsMenuPage::Root | SettingsMenuPage::Connection | SettingsMenuPage::Interface
-        ) | Overlay::DnsSettings
+        )
     )
 }
 
