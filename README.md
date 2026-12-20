@@ -39,9 +39,8 @@ Keyboard-first TUI for managing VPN connections. It provides a fast, minimal int
 
 - **Vim-style navigation** — `j`/`k` to move, `gg`/`G` to jump, `?` for help
 - **Profiles & subscriptions** — manage profiles and keep subscriptions automatically up to date
-- **Geo routing** — choose country-based routing modes
+- **Geo routing & DNS** — choose country-based routing modes, each with its own DNS settings
 - **Kill switch** — block outbound traffic if the VPN connection drops
-- **DNS per routing mode** — choose separate resolvers for VPN sites, direct sites and connection setup, with custom presets and optional Fake-IP
 - **Auto-connect & resume** — restore the last connection on startup and after system resume
 - **Persistent daemon** — keep the VPN and background services running after detaching the TUI
 - **Live insights** — traffic rates, totals, active connections, and combined logs
@@ -93,28 +92,7 @@ yay -S kvn-bin \
   && systemctl --user enable --now kvn.service
 ```
 
-Each kvn package includes the [exact sing-box release](cores.toml)
-tested with it. Upgrading the system copy of sing-box leaves kvn unchanged.
-See [Upgrading kvn](docs/upgrading.md#bundled-sing-box) for the transition
-from earlier packages.
-
-### Release archive
-
-Verify the archive for your architecture against the release's `checksums.txt`
-and extract it. From the extracted directory, install both binaries under
-`/opt/kvn`. This installation starts the daemon on demand.
-
-```bash
-sudo install -Dm755 kvn /opt/kvn/kvn
-sudo cp -R cores /opt/kvn/
-sudo install -Dm644 -t /opt/kvn LICENSE sing-box.LICENSE sing-box.SOURCE GPL-3.0.txt
-sudo setcap cap_net_admin,cap_net_raw+ep "$(readlink -e /opt/kvn/cores/sing-box)"
-/opt/kvn/kvn
-```
-
 ### Getting started
-
-Run `kvn`:
 
 ```bash
 kvn
@@ -126,9 +104,9 @@ You’ll need a VPN share link or subscription URL from your provider.
 ### Polkit setup (optional)
 
 > [!IMPORTANT]
-> Polkit setup adds your user to `kvn-sing-box` for DNS management. Kill switch
-> setup adds you to `kvn-killswitch`. If you install both, one reboot after
-> both commands activates both memberships.
+> This setup and the kill switch setup below both add your user to the
+> `kvn-sing-box` and `kvn-killswitch` groups, respectively. Reboot once
+> afterwards to activate the new group memberships.
 
 Polkit lets kvn auto-connect and reconnect without authentication prompts. Set
 it up:
@@ -211,14 +189,6 @@ cd pkg/arch \
   && makepkg -si
 ```
 
-For development, fetch the verified sing-box binary and run the configuration
-tests from the repository root. These tests need no TUN privileges.
-
-```bash
-bash contrib/fetch-sing-box.sh "$PWD/target/sing-box"
-SING_BOX_PATH="$PWD/target/sing-box/sing-box" cargo test --locked
-```
-
 ## Diagnostics
 
 ```bash
@@ -236,11 +206,11 @@ detected problems.
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+h` / `Ctrl+←` | Focus left pane |
-| `Ctrl+l` / `Ctrl+→` | Focus right pane |
 | `j` / `↓` | Move or scroll down |
 | `k` / `↑` | Move or scroll up |
 | `gg` / `G` | Go to the first / last item |
+| `Ctrl+h` / `Ctrl+←` | Focus left pane |
+| `Ctrl+l` / `Ctrl+→` | Focus right pane |
 
 **Profiles**
 
@@ -285,7 +255,7 @@ detected problems.
 | `Space e` | Open `settings.json` in `$VISUAL` or `$EDITOR` |
 | `Space c` | Connection settings |
 | `Space i` | Interface settings |
-| `Space r` | Routing mode, DNS, Fake-IP and rules. Press `e` to edit the selected field |
+| `Space r` | Routing settings |
 
 **Dialogs**
 
@@ -310,16 +280,6 @@ their physical US key positions regardless of the active keyboard layout.
 ---
 
 ## Configuration
-
-Configuration is stored in `~/.config/kvn/`: profiles and subscriptions in
-`profiles.json`, settings in `settings.json`, rule-sets, modes and DNS in
-`routing.json`. Press `e` in the Profiles list or on a Settings page to open
-the matching file in the editor.
-
-Ready-to-copy routing files are available for [Global](routing/global.json),
-[Russia](routing/ru.json), [China](routing/cn.json) and [Iran](routing/ir.json).
-Replacing the whole file replaces your own rules and DNS presets too.
-Choose the active mode with `Space r`.
 
 See the [configuration guide](docs/configuration.md) for the JSON structure,
 advanced DNS and routing, validation, migrations, and runtime file locations.

@@ -32,7 +32,7 @@ attention.
 Each kvn release supports one sing-box version. Upgrade or roll back the
 whole package. If the running daemon sees a different version on its next
 connection attempt, restart it as described above. For manual installations,
-replace the whole [release archive](../README.md#release-archive) and reapply
+replace the whole [release archive](release-archive.md) and reapply
 its capabilities.
 
 ## DNS moves to routing modes

@@ -126,6 +126,18 @@ any more; `cargo deny` checks dependency licenses, advisories, and sources
 against `deny.toml`. They require `cargo-insta`, `cargo-llvm-cov`, and
 `cargo-deny`. CI runs the same gates.
 
+### sing-box Configuration Tests
+
+To check generated configurations against the sing-box version pinned in
+[`cores.toml`](cores.toml), run these commands from the repository root.
+The script verifies the archive checksum and binary version. The tests
+require no TUN privileges.
+
+```bash
+bash contrib/fetch-sing-box.sh "$PWD/target/sing-box"
+SING_BOX_PATH="$PWD/target/sing-box/sing-box" cargo test --locked
+```
+
 ### Documentation-Only Pull Requests
 
 A pull request is documentation-only when every changed file is a Markdown
@@ -171,7 +183,7 @@ To prepare an update manually, follow these steps.
    The build script checks that the two files agree and embeds the version
    in kvn. Package builds enable `--features bundled-core` to ignore
    `SING_BOX_PATH`.
-3. Run the [configuration tests](README.md#build-from-source) and submit a PR.
+3. Run the [configuration tests](#sing-box-configuration-tests) and submit a PR.
    When `cores.toml` or `contrib/49-kvn-sing-box.rules` changes, CI checks the
    archive hashes, tests generated configurations and builds kvn on x86_64
    and aarch64. On each architecture it installs the AUR package in an
