@@ -1,326 +1,195 @@
 # Upgrading kvn
 
-Upgrade `kvn` through your usual package manager:
+## Update the package
 
-```bash
-yay -Syu
-```
+1. Back up your configuration directory, normally `~/.config/kvn/` or
+   `~/.config/kvn-tui/` before v0.40.0. Keep the copy outside both directories.
+2. Update through your package manager, for example `yay -Syu`.
+3. Follow any reboot notice. Otherwise open `kvn` to replace the running
+   daemon. Expect a brief interruption while it reconnects the active profile.
+4. Run `kvn doctor` to check the installation.
 
-> [!IMPORTANT]
-> If the package asks you to reboot, save your work first. In the
-> **Reboot required** dialog, press `Enter` to reboot the system or
-> `Esc` or `q` to exit and keep the current VPN running. `Ctrl+C` stops the
-> VPN and daemon.
-> This also applies when switching AUR packages from `kvn-tui-bin` to
-> `kvn-bin`. Restarting the daemon alone leaves the new DNS group inactive
-> and reconnecting can trigger repeated password prompts.
+Without the TUI, restart the user service with
+`systemctl --user restart kvn.service`. Connection commands refuse a
+daemon from a different version until it restarts.
 
-A running daemon keeps the previous version until it restarts. Opening `kvn`
-restarts it and reconnects the current profile; without the TUI, restart it
-yourself:
+### When a reboot is required
 
-```bash
-systemctl --user restart kvn.service
-```
+Save your work. In **Reboot required**, press `Enter` to reboot, or
+`Esc` / `q` to exit and keep the current VPN running. `Ctrl+C` stops the
+daemon and the VPN. Restarting the daemon alone can leave new group
+memberships inactive and cause repeated password prompts.
 
-Until then, `kvn connect`, `kvn toggle` and the other one-shot commands refuse
-to talk to the outdated daemon. Run `kvn doctor` if an upgrade needs
-attention.
+### Bundled sing-box
 
-## Bundled sing-box
-
-Each kvn release supports one sing-box version. Upgrade or roll back the
-whole package. If the running daemon sees a different version on its next
-connection attempt, restart it as described above. For manual installations,
-replace the whole [release archive](release-archive.md) and reapply
-its capabilities.
+Each release requires one [specific sing-box version](../cores.toml).
+Upgrade or roll back the whole package. For a [manual installation](release-archive.md),
+replace the binaries together and reapply the file capabilities.
 
 ## DNS moves to routing modes
 
-Open **Settings › Routing** with `Space r` to change DNS and Fake-IP for
-each mode. The separate DNS shortcut and status indicator are gone.
-On upgrade, kvn assigns your previous preset to Proxy, Direct and Bootstrap
-in every existing mode. Changing one choice leaves the other two intact.
+Press `Space r` for DNS and Fake-IP. The separate DNS page and `Space d`
+shortcut have been removed. Each existing mode starts with your previous
+preset for Proxy, Direct and Bootstrap. Custom presets, rules and Fake-IP
+ranges move to `routing.json`. A custom preset that conflicts with a new
+built-in name is renamed.
 
-Existing Only modes and the active selection are preserved. Fresh installs
-and routing resets offer Global and each selected country's Bypass mode.
-In Only, public Proxy DNS now normally goes through the VPN. When rules
-overlap, the first matching domain route selects the DNS role before the
-chosen preset's rules run. Review [DNS paths and exceptions](privacy.md#dns)
-if you use Only or custom DNS rules.
+**Only RU, Only CN and Only IR** (`only_ru`, `only_cn`, `only_ir`) and
+the active selection survive migration. Fresh installs and routing resets
+offer Global and Bypass for selected countries. **Resetting routing
+removes the old modes.**
 
-kvn saves the original files in `~/.config/kvn/recovery/`. To restore
-pre-migration DNS and routes together, pass both matching backups to
-[`kvn config recover`](cli.md#config) with `--settings` and `--routing`.
-After migration, DNS lives in `routing.json` and is restored with `--routing`.
+In an Only mode, matching country traffic uses the VPN and other traffic
+normally leaves directly. A missing required country list can temporarily
+send that traffic directly too. Public Proxy DNS now normally uses the
+tunnel. Check [DNS paths](privacy.md#dns) if you use custom DNS rules.
+The first matching domain route selects the role before preset rules run.
+
+kvn backs up both files in `~/.config/kvn/recovery/` and writes routing
+first. To [recover](cli.md#recover) pre-migration DNS and routes together,
+supply matching `--settings` and `--routing` backups. For backups made
+after the move, DNS is part of `--routing`.
 
 ## v0.40.0
 
-After the package update, follow any reboot notice. On its first start the
-daemon moves profiles, settings, routing and recovery copies from
-`~/.config/kvn-tui/` to `~/.config/kvn/`. Logs and downloaded geo rule-sets
-move to `$XDG_STATE_HOME/kvn/` (normally `~/.local/state/kvn/`). Temporary
-files and `daemon.sock` now live under `$XDG_RUNTIME_DIR/kvn/`. Each connection
-generates a fresh `$XDG_RUNTIME_DIR/kvn/sing-box.json`.
+**If the package asks you to reboot, save your work and reboot once.**
+You can keep the VPN connected during the upgrade. In **Reboot required**,
+`Enter` reboots, `Esc` or `q` keeps the current VPN running, and `Ctrl+C`
+disconnects it. Otherwise open the updated `kvn` before toggling the kill
+switch so the daemon picks up the new group names.
 
-The daemon renames `$XDG_STATE_HOME/kvn/singbox-cache.db` to
-`$XDG_STATE_HOME/kvn/sing-box-cache.db` to preserve the fake-IP map.
-If both files exist, it leaves both in place and uses `sing-box-cache.db`.
+On Omarchy, update the plugin first with `omarchy plugin update yarikov.omakvn`.
+Version 1.3.0 understands both socket paths and service names.
 
-If autostart was enabled through the old package, the daemon switches the
-link to `kvn.service`. No manual migration, enable or reload is needed.
-Clients can still reach a running daemon through `$XDG_RUNTIME_DIR/kvn-tui.sock`.
-On Omarchy, omakvn 1.3.0 already supports both socket paths and service names.
-Update an older plugin before upgrading kvn.
+### Files and services
 
-The old socket fallback, `kvn-tui.service` alias, command, package and release
-archives remain supported for three months from the publication of 0.40.0.
-They are scheduled for removal in 1.0.0.
+The first daemon start moves data automatically. No manual service enable
+or reload is needed for an existing packaged autostart link.
 
-An empty configuration directory or files with different names are safe.
-The daemon keeps the original access restrictions when merging directories.
-If a configuration file exists in both locations, the daemon stops before
-loading profiles. Run `kvn doctor` to see the paths. Back up both copies,
-move one outside the two directories and start kvn again. The daemon only
-uses a recognized legacy `~/.config/kvn-tui/state.json` for crash recovery.
-It leaves an existing `~/.config/kvn/state.json` alone.
+| Previous location | New location |
+|---|---|
+| `~/.config/kvn-tui/` | `~/.config/kvn/` for profiles, settings, routing and recovery copies |
+| `logs/` and `geo/` under the old config directory | `$XDG_STATE_HOME/kvn/`, normally `~/.local/state/kvn/` |
+| `$XDG_RUNTIME_DIR/kvn-tui.sock` | `$XDG_RUNTIME_DIR/kvn/daemon.sock` |
+| `$XDG_RUNTIME_DIR/kvn-tui/` | `$XDG_RUNTIME_DIR/kvn/` for generated files |
+| `kvn-tui.service` | `kvn.service` |
 
-If `~/.config/kvn-tui/profiles.json` is an absolute symlink to
-`~/.config/kvn-tui/work.json`, the daemon makes the link relative before
-moving both files. This applies to links at the top level of the configuration
-directory whose targets move with them. External links stay unchanged.
+If a config file exists in both locations, the daemon stops. Run
+`kvn doctor`, back up both copies and move one outside both directories
+before starting kvn again. When a log or geo file exists in both places,
+kvn keeps both and uses the copy in the state directory.
 
-If `~/.config/kvn-tui` is a symlink to your dotfiles, the daemon renames
-the link to `~/.config/kvn` and copies logs and geo files without moving
-the originals out of your dotfiles. A broken link or an occupied destination
-for the link requires manual resolution.
+Keep backups separate from these paths. `sudo kvn clean --all` also
+deletes remaining files in `~/.config/kvn-tui/`, `/run/user/$UID/kvn-tui/`
+and the old socket.
 
-The daemon merges `logs/` and `geo/` file by file, including across
-filesystems. When a name is taken, it keeps both copies and uses the one
-already in the state directory. A failed transfer leaves the source in place
-and does not prevent other files from moving. Missing rule-sets are
-downloaded again.
+The daemon renames `singbox-cache.db` to `sing-box-cache.db` in the state
+directory. If both exist, it uses the new name and keeps both.
 
-The package now supplies its own sing-box. Pacman removes the old capability
-hook. The upgrade leaves the system copy and any capabilities previously set
-on it alone. After restarting kvn, you can remove the system package if no
-other application needs it. Packaged builds ignore `SING_BOX_PATH`.
+Before releasing 1.0.0, we will remove the `kvn-tui` command, service alias,
+socket fallback, package and release archives. Update scripts and shortcuts
+to use `kvn`.
 
-The package moves existing members of `kvn-tui` to a separate group for
-each installed integration. Polkit uses `kvn-sing-box` for DNS management and the
-kill switch uses `kvn-killswitch`. If both are installed, the kill switch keeps
-the old group ID. Reboot once to activate the new DNS group in your session.
-If only one integration is installed, it keeps the old group ID.
+### System integrations
 
-The kill switch keeps its current state and its boot setting. You can leave
-the VPN connected during the upgrade. If the new DNS group is pending,
-opening `kvn` shows **Reboot required**. Press `Enter` to reboot the system
-or `Esc` to close the dialog without restarting the daemon. `Ctrl+C` stops
-the VPN and daemon.
-Otherwise, open the updated TUI before toggling
-the kill switch because the old daemon checks the previous group name.
+The package now supplies sing-box. It removes the old capability hook
+but leaves `/usr/bin/sing-box` and its capabilities alone. Check whether
+other applications need that copy before removing it. Packaged kvn
+ignores `SING_BOX_PATH`.
 
-For a manual Cargo installation, [refresh the installed integrations](system-integration.md#upgrading-from-kvn-tui)
-with the new binary before opening `kvn`.
+The package migrates the shared `kvn-tui` group to `kvn-sing-box` for
+polkit and `kvn-killswitch` for the firewall. A single integration keeps
+the group ID. When both are installed, the firewall keeps the ID and
+the DNS group receives a copy of the members. Reboot to activate the new
+group in your session, even if you also switch AUR packages that day.
 
-If the package reports a migration failure, run `kvn doctor` and follow
-[the recovery instructions](system-integration.md#upgrading-from-kvn-tui).
-The pre-0.28 polkit rule for `network` remains in place. To replace that
-rule, run `sudo kvn setup --polkit` and reboot if prompted.
+The kill switch retains both its current state and boot setting.
+If migration fails, run `kvn doctor`, resolve reported conflicts and retry
+with the updated executable. Manual installations also need this step.
+
+```bash
+sudo kvn refresh --killswitch --polkit --if-outdated
+```
+
+For a Cargo build, substitute `./target/release/kvn` for `kvn`.
+A polkit rule for the `network` group requires `sudo kvn setup --polkit`
+instead. Reboot if prompted.
 
 ## v0.37.0
 
-Settings move out of `profiles.json` into a new file,
-`~/.config/kvn-tui/settings.json`. The first start after the upgrade moves
-them: the old `profiles.json` is kept in `~/.config/kvn-tui/recovery/` as
-`profiles.json.before-migration-*`, `settings.json` is written first, and only
-then is `profiles.json` rewritten with profiles and subscriptions alone, so an
-interrupted upgrade repeats the move instead of losing settings. Nothing needs
-to be done by hand. See [Configuration](configuration.md).
+Settings move from `profiles.json` to `settings.json` automatically.
+The original combined file remains in `recovery/profiles.json.before-migration-*`.
 
-kvn 0.36 and older cannot read the new `profiles.json`: started after the
-upgrade, they report it as newer than they support. To go back, restore the
-preserved copy with the daemon stopped:
-`kvn config recover --profiles <file>` on the new version, or copy the file
-over `profiles.json` before starting the old one.
-
-`e` in the Profiles list now opens only `profiles.json`. Settings, custom DNS
-presets among them, are edited with `e` on a Settings page (`Space`,
-`Space c`, `Space d`, `Space i`), which opens `settings.json`.
-
-`settings.json` must keep its `hwid`: a file without it is refused, and
-`kvn config reset --hwid` creates a new one. A `profiles.json` without
-`schema_version` is refused too.
-
-`kvn config reset --profiles` now resets only profiles and subscriptions; the
-new `--settings` resets the settings, and `kvn config recover --settings
-<file>` restores them. A `profiles.json` from kvn 0.36 or older can be passed
-to both `--profiles` and `--settings`. See [CLI](cli.md#config).
+With the daemon stopped, pass that same backup to both `--profiles` and
+`--settings` to restore both parts with the current CLI. For a downgrade
+to 0.36 or earlier, restore the original combined file before opening the
+older version. It cannot read the split format.
 
 ## v0.36.0
 
-Rule-sets and routing modes move to a new file,
-`~/.config/kvn-tui/routing.json`, which kvn creates the first time it starts.
-See [Rule-sets and modes](configuration.md#rule-sets-and-modes).
+- Routing moves to `routing.json`. Modes from previously used regions
+  stay available. Steam and Telegram overrides become rules in each
+  mode. Fix any reported routing errors to complete this move.
+- A routing reset discards custom modes and overrides, including pending
+  Steam and Telegram changes. Back up the files first.
+- The source package and binary become `kvn`. Update `RUST_LOG` filters
+  from `kvn_tui` to `kvn`. If a provider rejects the new
+  `User-Agent: kvn/<version>`, ask it to allow kvn.
 
-The region is no longer a setting. `profiles.json` keeps the selected mode as
-`geo_routing.mode` — the mode you used in your current region — and
-`routing.json` gets the modes of every region you have used. **Settings ›
-Routing** (`Space r`) has a Mode row, which lists every mode of the file, and
-below it the rules of the mode it shows.
+## Earlier releases
 
-Steam and Telegram overrides become rules of every mode in that file, with the
-same route and the same rule-set sources, so the files already downloaded are
-kept and both services are routed as before. The `service_routes` setting
-leaves `profiles.json`; an older kvn started afterwards routes Steam and
-Telegram by the mode, like any other traffic. If `routing.json` cannot be read,
-kvn reports it and moves the overrides the next time the daemon starts after
-the file is fixed (`systemctl --user restart kvn.service`).
+Follow the steps that apply to your installation when skipping releases.
 
-To keep only the modes of one country — for example, Global and the RU modes
-after `routing.json` received the modes of every region you have used — reset
-the file with the daemon stopped:
+- **v0.35.0** — Switch from `kvn-tui-bin` with `yay -S kvn-bin` and accept
+  replacement. Profiles and autostart stay in place. Point status scripts at
+  `$XDG_RUNTIME_DIR/kvn/state.json`.
+- **v0.34.0** — Check `kvn doctor` for outdated firewall rules. DNS servers
+  move to presets, VLESS transport fields move into `transport` and WebSocket
+  early data moves out of the path.
+- **v0.29.0** — Replace `kvn-tui` in commands and bindings. Set
+  `tun_interface` to `kvn0` or another name beginning with `kvn`.
+- **v0.28.0** — Repeat setup for each installed integration with
+  `sudo kvn setup --polkit` or `sudo kvn setup --killswitch`. Reboot after
+  group changes. Switch HTTP subscriptions to HTTPS before setting
+  `allow_insecure_http_subscriptions` to `false`.
+- **v0.27.0 and v0.22.0** — Update to Omarchy 4 or newer and run
+  `kvn setup --omarchy` without sudo to replace the command widget with the
+  standalone plugin. Check your shortcut and Dock pin.
+- **v0.20.0** — Stop the old daemon with `Ctrl+C`. Remove any Hyprland
+  autostart entry for it and run `systemctl --user enable --now kvn.service`.
 
-```bash
-systemctl --user stop kvn.service \
-  && kvn config reset --routing ru \
-  && systemctl --user start kvn.service
-```
+See [Key bindings](key-bindings.md) for current shortcuts. Use `Ctrl+h` /
+`Ctrl+l` to switch panes and `Space r` for routing and DNS.
 
-The reset rebuilds `routing.json` as a fresh install creates it, so it
-**removes the Steam and Telegram rules and rule-sets**, together with your own
-modes, rules and rule-sets and the modes of other countries. Overrides that
-have not moved into `routing.json` yet are dropped from `profiles.json` too, so
-they do not come back. A selected mode of another country switches to Global.
-The previous file is archived in `~/.config/kvn-tui/recovery/`, and
-`kvn config recover --routing <file>` brings it back. To route Steam or Telegram
-again afterwards, add their rule-sets and rules to `routing.json` (`Space r e`).
-`kvn config reset` and `kvn config recover` now take `--profiles` and
-`--routing`; see [CLI](cli.md#config).
+## Recovering from a failed upgrade
 
-`/usr/bin/kvn` is now the program itself and `/usr/bin/kvn-tui` a symlink to
-it, so scripts that call either name keep working. The package built from
-`pkg/arch` is now called `kvn`: on its first install pacman offers to remove
-`kvn-tui`, which keeps your configuration and the daemon autostart. Log
-targets are now named `kvn::…`, so a `RUST_LOG` filter written for `kvn_tui`
-no longer matches; rename it to `kvn`.
+Run `kvn doctor` first. If you have an unfinished migration, open `kvn`
+once after fixing the reported problem. Config reset and recovery wait
+until the directory move is complete.
 
-Subscription requests now carry `User-Agent: kvn/<version>` instead of
-`kvn-tui/<version>`. If your provider allows apps by their `User-Agent` and
-answers `403` after the upgrade, ask it to allow `kvn`.
+<details>
+<summary>Config directory symlinks and duplicate files</summary>
 
-With the Omarchy integration, kvn now requires omakvn 1.1.0 or later. An
-older plugin gets a toast in the TUI and a warning in `kvn doctor`; kvn does
-not update the plugin itself, so update it after upgrading:
+If `~/.config/kvn-tui` points to your dotfiles, kvn renames the link and
+copies logs and lists without removing the originals. Repair a broken link
+or move an occupied destination out of the way after backing it up.
+Absolute links between files that move together become relative.
+External targets stay unchanged.
 
-```bash
-omarchy plugin update yarikov.omakvn
-```
+</details>
 
-## v0.35.0
+<details>
+<summary>Interrupted kill switch migration</summary>
 
-The AUR package is renamed from `kvn-tui-bin` to `kvn-bin`. `kvn-tui-bin` still
-receives updates for a while, but will be retired; switch now:
+The new unit `kvn-killswitch.service` takes over from
+`kvn-tui-killswitch.service`. kvn checks that the new firewall table is
+active before retiring the old one. A partial migration blocks toggles.
+Correct any group conflict and repeat the [refresh step](#system-integrations).
 
-```bash
-yay -S kvn-bin
-```
+Upgraded systems can retain `/usr/lib/kvn-tui/killswitch-helper.sh` as
+a link to the current helper. Cleanup removes both paths.
+A reboot clears `/run/kvn-sing-box-reboot-required`.
 
-Confirm the removal of `kvn-tui-bin` when asked. The new package installs the
-same files, so profiles, settings and the daemon autostart are kept.
+</details>
 
-The shortcuts that have shown a deprecation notice since v0.30.0–v0.32.0 are
-removed:
-
-| Removed | Use instead |
-|---------|-------------|
-| `h` / `l`, `←` / `→` to switch panes | `Ctrl+h` / `Ctrl+←`, `Ctrl+l` / `Ctrl+→` |
-| `m`, `o`, `S` | `Space r` (Settings › Routing) |
-| `D` | `Space d` (Settings › DNS) |
-| `C` | `Space i` (Settings › Interface) |
-| `a` | `Shift+A` |
-
-The configuration moves to schema v7. kvn converts it automatically the first
-time it loads it and keeps the previous file in `~/.config/kvn-tui/recovery/`:
-
-- The DNS strategy setting is removed from `dns` and from Settings › DNS. kvn
-  always answers IPv6 address lookups with no addresses, as `ipv4_only` did,
-  because the tunnel carries IPv4 only.
-
-An older kvn cannot read a v7 configuration.
-
-The polkit rule also allows `org.freedesktop.resolve1.revert`, which sing-box
-uses to reset the tunnel's DNS settings when it stops. From this release on,
-the package upgrade updates an installed polkit rule and kill switch itself;
-there is nothing to rerun.
-
-The status file for bars moves to `$XDG_RUNTIME_DIR/kvn/state.json`; the
-daemon removes the old `~/.config/kvn-tui/state.json` when it starts. Scripts
-that read the file directly need the new path; `kvn --waybar-status` follows it
-on its own. `kvn status` no longer writes `last error: <message>` to stderr.
-
-## v0.34.0
-
-The configuration moves to schema v6. kvn converts it automatically the first
-time it loads it and keeps the previous file in `~/.config/kvn-tui/recovery/`:
-
-- DNS servers become **presets**. Servers that match a built-in preset select
-  it; anything else becomes a custom preset named `custom`. The former
-  top-level `dns.servers`, `dns.rules` and `dns.final_server` fields are
-  reported as errors from then on. See [DNS](configuration.md#dns).
-- The DNS strategies `prefer_ipv6` and `ipv6_only` become `prefer_ipv4` and
-  `ipv4_only`, because the tunnel carries IPv4 only.
-- VLESS profiles keep their transport in a `transport` block, like VMess and
-  Trojan. The former `transport_type` and `transport_service_name` fields are
-  reported as errors from then on.
-- WebSocket early data written in a profile's path (`/ws?ed=2048`) moves out
-  of the path, so sing-box sends it as early data, as it does for newly
-  imported links.
-
-An older kvn cannot read a v6 configuration. The sing-box cache now lives in
-`~/.local/state/kvn/singbox-cache.db`; a `cache.db` that earlier versions left
-in the daemon's working directory (your home directory under the systemd unit)
-is no longer used and can be deleted.
-
-If the kill switch is installed, refresh it after upgrading:
-
-```bash
-sudo kvn setup --killswitch
-```
-
-The new rules stop direct connections that were open before the kill switch
-came on, and keep kvn's IPv6 fake-IP addresses (`fc00::/18`) from leaving
-outside the tunnel. Until you run the command, the installed rules keep the
-previous exceptions and `kvn doctor` reports the kill switch as outdated. An
-active kill switch is updated in place, without a moment of lost protection.
-
-## v0.29.0
-
-- The command is now `kvn`. The legacy `kvn-tui` name still works but prints a
-  deprecation warning for every command except plain `kvn-tui`,
-  `kvn-tui --daemon` and `kvn-tui --waybar-status`; update scripts and
-  keybindings.
-- `settings.tun_interface` must start with `kvn`. A configuration with any
-  other name, including the `tun` prefix that v0.28.0 still accepted, is
-  rejected: set it to `kvn0` or another `kvn` name.
-
-## v0.28.0
-
-Users upgrading from v0.27.1 or earlier must refresh existing polkit and
-kill-switch installations and apply the steps described in the
-[v0.28.0 migration guide](migrations/v0.28.0.md).
-
-## v0.27.0 on Omarchy 4
-
-Follow the [v0.27.0 migration guide](migrations/v0.27.0.md) to install the
-standalone `yarikov.omakvn` bar plugin.
-
-## v0.22.0 on Omarchy
-
-Follow the [v0.22.0 migration guide](migrations/v0.22.0.md) to refresh the
-Omarchy desktop integration. Omarchy 3 is no longer supported since v0.32.0.
-
-## v0.20.0
-
-Follow the [v0.20.0 migration guide](migrations/v0.20.0.md) to move daemon
-startup from Hyprland autostart to the systemd user service.
+For invalid JSON or a damaged file, see [Restore a backup](troubleshooting.md#restore-a-backup).

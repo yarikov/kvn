@@ -1,93 +1,90 @@
 # Key bindings
 
+Press `?` for help with the current screen. On the main screen, `q`
+leaves the VPN running, `s` disconnects and `Ctrl+C` stops the daemon.
+
+In sequences such as `Space r`, press the keys in order. Uppercase letters
+use `Shift`. Terminals with Kitty keyboard support can use the physical
+US key positions across keyboard layouts.
+
 ## Navigation
 
 | Key | Action |
-|-----|--------|
-| `j` / `↓` | Move or scroll down |
-| `k` / `↑` | Move or scroll up |
-| `gg` / `G` | Go to the first / last item |
-| `Ctrl+h` / `Ctrl+←` | Focus left pane |
-| `Ctrl+l` / `Ctrl+→` | Focus right pane |
+|---|---|
+| `j` / `↓` | Move down |
+| `k` / `↑` | Move up |
+| `gg` / `G` | Jump to the first / last item |
+| `Ctrl+h` / `Ctrl+←` | Focus Profiles |
+| `Ctrl+l` / `Ctrl+→` | Focus Logs |
 
 ## Profiles
 
 | Key | Action |
-|-----|--------|
-| `Enter` | Connect to selected profile |
-| `e` | Open `profiles.json` in `$VISUAL` or `$EDITOR` |
-| `y` | Yank selected profile or subscription |
-| `p` | Paste profile or subscription from clipboard |
-| `d` | Delete selected profile or subscription |
-| `Alt+j/↓` | Move selected profile or subscription down |
-| `Alt+k/↑` | Move selected profile or subscription up |
-| `u` / `U` | Update selected subscription / geo |
-| `i` / `I` | Cycle subscription / geo auto-update |
-| `t` / `T` | Test selected / all profiles |
+|---|---|
+| `Enter` | Connect to the selected profile |
+| `p` / `Ctrl+V` | Paste a share link or subscription URL |
+| `y` | Copy the selected link or URL |
+| `e` | Edit `profiles.json` |
+| `d` | Delete the selected profile or subscription |
+| `Alt+j` / `Alt+↓` | Move the item down |
+| `Alt+k` / `Alt+↑` | Move the item up |
+| `u` / `U` | Update the selected subscription / routing lists |
+| `i` / `I` | Change the subscription / rule-set update schedule |
+| `t` / `T` | Test the selected profile / all profiles |
 
-## Logs
-
-| Key | Action |
-|-----|--------|
-| `Shift+L` | Hide or show the log pane and save the choice in `settings.json` (requires at least 90 columns) |
-| `Shift+V` | Start a record-wise visual selection |
-| `y` | Copy the focused log record, or every record in the visual selection |
-| `j` / `k` | Extend the visual selection by one complete log record |
-| `gg` / `G` | Extend the visual selection to the start / end of the complete log buffer |
-| `Esc` | Cancel the visual selection |
+See [Profiles and subscriptions](profiles.md) for import and update behavior.
 
 ## Connection
 
 | Key | Action |
-|-----|--------|
+|---|---|
 | `r` | Reconnect |
 | `s` | Disconnect |
 | `Shift+A` | Toggle auto-connect |
-| `Shift+K` | Toggle kill switch |
+| `Shift+K` | Toggle the kill switch |
+
+Auto-connect and the kill switch need [system integration](system-integration.md).
 
 ## Settings
 
 | Key | Action |
-|-----|--------|
-| `Space` | Open or close settings |
-| `Space e` | Open `settings.json` in `$VISUAL` or `$EDITOR` |
-| `Space c` | Connection settings |
-| `Space i` | Interface settings |
-| `Space r` | Routing settings |
+|---|---|
+| `Space` | Open or close Settings |
+| `Space c` | Open Connection |
+| `Space i` | Open Interface for [themes and icons](themes.md) |
+| `Space r` | Open [Routing](routing.md) and [DNS](dns.md) |
+| `Space e` | Edit `settings.json` |
+| `h` / `l` or `←` / `→` | Change the selected value |
+| `Enter` | Open a page or apply changes |
+| `Backspace` | Discard changes and return to the settings menu |
+| `q` / `Esc` / `Space` | Discard changes and close Settings |
 
 ## Routing
 
-Press `Space r` to open **Settings › Routing**.
+| Key | Action |
+|---|---|
+| `h` / `l` or `←` / `→` | Change mode, DNS or rule action |
+| `e` | Edit `routing.json` at the current row |
+| `d` | Delete the selected rule from this mode |
+| `Alt+j` / `Alt+↓` | Move the rule down |
+| `Alt+k` / `Alt+↑` | Move the rule up |
+| `Enter` | Apply the mode and save changes across all modes |
+
+The `final` row stays last. Use `e` to change its route.
+
+## Logs
 
 | Key | Action |
-|-----|--------|
-| `h` / `l`, `←` / `→` | Change the mode, DNS setting, or rule action on the selected row |
-| `e` | Open `routing.json` in the editor at the selected row |
-| `d` | Delete the selected rule from the current mode |
-| `Alt+j` / `Alt+↓` | Move the selected rule down |
-| `Alt+k` / `Alt+↑` | Move the selected rule up |
-| `Enter` | Apply the selected mode and save DNS and rule changes across all modes |
-| `Backspace` | Discard changes and return to the settings menu |
-| `q` / `Esc` / `Space` | Discard changes and close settings |
-
-The `final` rule always stays last. Use `e` to change its route.
+|---|---|
+| `Shift+L` | Show or hide Logs in terminals at least 90 columns wide |
+| `Shift+V` | Start selecting whole log records |
+| `j` / `k` | Extend the selection by one record |
+| `gg` / `G` | Extend the selection to the start / end of the buffer |
+| `y` | Copy the current record or selection |
+| `Esc` | Clear the selection |
 
 ## Dialogs
 
-| Key | Action |
-|-----|--------|
-| `h` / `l`, `←` / `→` | Change selected value |
-| `Enter` | Confirm selection or changes |
-| `y` / `n` | Confirm / cancel the action |
-| `q` / `Esc` | Cancel dialog |
-
-## General
-
-| Key | Action |
-|-----|--------|
-| `q` / `Esc` | Detach the TUI from the main screen or cancel a dialog (`Esc` clears an active log selection first) |
-| `Ctrl+C` | Stop the daemon, disconnect the VPN, and exit completely |
-| `?` | Open or close help |
-
-On terminals supporting the Kitty keyboard protocol, letter shortcuts follow
-their physical US key positions regardless of the active keyboard layout.
+Use `h` / `l` to change a value and `Enter` to confirm. In confirmation
+dialogs, press `y` to accept or `n` to cancel. `q` or `Esc` closes most
+dialogs. Follow the prompts during first-run setup.

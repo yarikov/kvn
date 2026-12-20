@@ -1,10 +1,28 @@
 # kvn documentation
 
-- [Configuration](configuration.md) — `profiles.json`, `settings.json`, `routing.json`, DNS presets, validation, and runtime files
-- [Command-line interface](cli.md) — every `kvn` command and option
-- [Key bindings](key-bindings.md) — keyboard shortcuts for the TUI
-- [Theme gallery](themes.md) — the bundled color palettes
-- [What kvn protects](privacy.md) — which traffic and DNS goes through the tunnel, and what the kill switch blocks
-- [System integration](system-integration.md) — what the package and the optional setup commands install, and how to remove them
-- [Upgrading](upgrading.md) — upgrading the package and the steps some releases need
-- [Architecture](architecture.md) — how the daemon, its clients, and sing-box fit together
+[Install kvn](../README.md#installation-arch-linux) · [Connect a profile](profiles.md) · [Fix a problem](troubleshooting.md)
+
+## Using kvn
+
+- [Key bindings](key-bindings.md) — find a shortcut by screen.
+- [Profiles and subscriptions](profiles.md) — import links, update servers and test latency.
+- [Routing](routing.md) — choose a mode or add exceptions for specific sites.
+- [DNS](dns.md) — choose resolvers for each mode and configure Fake-IP.
+- [Theme gallery](themes.md) — preview the 22 bundled palettes.
+
+## Security and integration
+
+- [What kvn protects](privacy.md) — see which traffic leaves directly and what the kill switch allows.
+- [System integration](system-integration.md) — review permissions, installed files and removal steps for polkit, the kill switch and Omarchy.
+
+## Reference
+
+- [Configuration](configuration.md) — find a JSON field, its default or a file on disk.
+- [Command-line interface](cli.md) — control kvn from a shell, script or status bar.
+- [Troubleshooting](troubleshooting.md) — diagnose connection problems, repair a file or restore a backup.
+
+## Maintenance
+
+- [Upgrading](upgrading.md) — update the package and check migration steps.
+- [Manual installation](release-archive.md) — install from a release archive.
+- [Architecture](architecture.md) — follow a connection from the TUI to sing-box.
