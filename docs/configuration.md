@@ -91,12 +91,17 @@ send it to a provider. kvn requires it to preserve the installation's identity.
 An enabled probe needs a URL with a host, no credentials or fragment and
 a maximum length of 2,048 bytes.
 
-### Themes and logging
+### Interface
 
 | Field | Default | Values |
 |---|---|---|
 | `theme` | `tokyo-night`, or `omarchy` on Omarchy | A [palette slug](themes.md) or `omarchy` to follow the desktop |
 | `icons` | `unicode`, or `nerd` on Omarchy | Unicode symbols or Nerd Font glyphs |
+
+### Logging
+
+| Field | Default | Values |
+|---|---|---|
 | `logs.level` | `info` | `trace`, `debug`, `info`, `warn`, `error` |
 | `logs.show_pane` | `true` | Show logs in terminals at least 90 columns wide |
 | `logs.line_retention.app` | `1000` | Lines kept in `app.log` |
