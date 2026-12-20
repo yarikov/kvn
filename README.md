@@ -145,19 +145,12 @@ installs and how to remove it.
 
 ### Omarchy integration (optional)
 
-[Omarchy](https://omarchy.org/) is an Arch-based Linux distribution built around
-Hyprland. If you do not use it, skip this section. Omarchy 4 or newer is
-required.
-
-Set up the standalone [omakvn](https://github.com/yarikov/omakvn) Quickshell bar
-plugin together with the `kvn` Apps menu entry and optional Hyprland shortcut:
+If you use Omarchy, set up the [omakvn](https://github.com/yarikov/omakvn)
+bar plugin, Apps menu entry and Hyprland shortcut:
 
 ```bash
 kvn setup --omarchy
 ```
-
-The plugin shows live VPN status and provides profile selection and common VPN
-controls directly from the bar.
 
 The idempotent installer creates backups before editing user configuration.
 Remove them after verification with:
