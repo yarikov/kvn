@@ -311,10 +311,7 @@ fn config_group(directory: &Path, files: [Check; 3]) -> Check {
         .map(|file| file.message.as_str())
         .collect();
     if valid.len() == files.len() {
-        return Check::pass(format!(
-            "configuration is valid in {directory}/\n{}",
-            valid.join(", ")
-        ));
+        return Check::pass(format!("configuration is valid in {directory}/"));
     }
     let mut group = if files.iter().any(|file| file.level == Level::Failure) {
         Check::new(
@@ -1091,10 +1088,7 @@ mod tests {
         write_report(&mut output, &check_config(), false).unwrap();
         assert_eq!(
             String::from_utf8(output).unwrap(),
-            format!(
-                "✓ configuration is valid in {}/\n  profiles.json, settings.json, routing.json\n",
-                directory.display()
-            ),
+            format!("✓ configuration is valid in {}/\n", directory.display()),
         );
 
         fs::write(
