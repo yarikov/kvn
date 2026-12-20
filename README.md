@@ -25,7 +25,6 @@ Keyboard-first TUI for managing VPN connections. It provides a fast, minimal int
   - [Omarchy integration](#omarchy-integration-optional)
   - [Build from source](#build-from-source)
 - [Diagnostics](#diagnostics)
-- [Key Bindings](#key-bindings)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
 - [Platform Support](#platform-support)
@@ -100,6 +99,8 @@ kvn
 
 On first launch, kvn guides you through setup and your first VPN connection.
 You’ll need a VPN share link or subscription URL from your provider.
+
+Press `?` for help or see all [key bindings](docs/key-bindings.md).
 
 ### Polkit setup (optional)
 
@@ -190,85 +191,6 @@ kvn doctor
 
 Runs a read-only check of sing-box, configuration, the daemon, clipboard, and optional integrations, with remediation hints for
 detected problems.
-
----
-
-## Key Bindings
-
-**Navigation**
-
-| Key | Action |
-|-----|--------|
-| `j` / `↓` | Move or scroll down |
-| `k` / `↑` | Move or scroll up |
-| `gg` / `G` | Go to the first / last item |
-| `Ctrl+h` / `Ctrl+←` | Focus left pane |
-| `Ctrl+l` / `Ctrl+→` | Focus right pane |
-
-**Profiles**
-
-| Key | Action |
-|-----|--------|
-| `Enter` | Connect to selected profile |
-| `e` | Open `profiles.json` in `$VISUAL` or `$EDITOR` |
-| `y` | Yank selected profile or subscription |
-| `p` | Paste profile or subscription from clipboard |
-| `d` | Delete selected profile or subscription |
-| `Alt+j/↓` | Move selected profile or subscription down |
-| `Alt+k/↑` | Move selected profile or subscription up |
-| `u` / `U` | Update selected subscription / geo |
-| `i` / `I` | Cycle subscription / geo auto-update |
-| `t` / `T` | Test selected / all profiles |
-
-**Logs**
-
-| Key | Action |
-|-----|--------|
-| `Shift+L` | Hide or show the log pane and save the choice in `settings.json` (requires at least 90 columns) |
-| `Shift+V` | Start a record-wise visual selection |
-| `y` | Copy the focused log record, or every record in the visual selection |
-| `j` / `k` | Extend the visual selection by one complete log record |
-| `gg` / `G` | Extend the visual selection to the start / end of the complete log buffer |
-| `Esc` | Cancel the visual selection |
-
-**Connection**
-
-| Key | Action |
-|-----|--------|
-| `r` | Reconnect |
-| `s` | Disconnect |
-| `Shift+A` | Toggle auto-connect |
-| `Shift+K` | Toggle kill switch |
-
-**Settings**
-
-| Key | Action |
-|-----|--------|
-| `Space` | Open or close settings |
-| `Space e` | Open `settings.json` in `$VISUAL` or `$EDITOR` |
-| `Space c` | Connection settings |
-| `Space i` | Interface settings |
-| `Space r` | Routing settings |
-
-**Dialogs**
-
-| Key | Action |
-|-----|--------|
-| `h` / `l`, `←` / `→` | Change selected value |
-| `Enter` | Confirm selection or changes |
-| `y` / `n` | Confirm / cancel the action |
-| `q` / `Esc` | Cancel dialog |
-
-**General**
-
-| Key | Action |
-|-----|--------|
-| `q` / `Esc` | Detach the TUI from the main screen; in a dialog, cancel it (`Esc` cancels an active log selection first) |
-| `Ctrl+C` | Stop the daemon, disconnect the VPN, and exit completely |
-| `?` | Open or close help |
-
-On terminals supporting the Kitty keyboard protocol, letter shortcuts follow
-their physical US key positions regardless of the active keyboard layout.
 
 ---
 
