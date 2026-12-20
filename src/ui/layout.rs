@@ -61,6 +61,7 @@ use crate::ui::widgets::ToastStack;
 use panes::{draw_main, draw_status_bar, draw_traffic_panel};
 
 pub(crate) use log::navigation::{LogNavigation, LogSelection};
+pub(crate) use overlay::reboot::draw as draw_reboot;
 pub(crate) use panes::{
     log_pane_fits, log_viewport, log_viewport_with_navigation, logs_visible, main_pane_at,
     scroll_logs, source_hit_test, sync_log_scroll, sync_sources_scroll,
@@ -134,7 +135,7 @@ fn draw_impl(
     frame.render_widget(Block::default().style(model.theme.background()), area);
 
     if !terminal_size_supported(area) {
-        draw_terminal_too_small(frame, model, area);
+        draw_terminal_too_small(frame, &model.theme, area);
         return;
     }
 
@@ -188,7 +189,7 @@ pub(crate) fn draw_editor_wait(frame: &mut Frame) {
     );
 }
 
-fn draw_terminal_too_small(frame: &mut Frame, model: &Model, area: Rect) {
+fn draw_terminal_too_small(frame: &mut Frame, theme: &crate::ui::styles::Theme, area: Rect) {
     let message_height = area.height.min(3);
     let message_area = Rect::new(
         area.x,
@@ -197,18 +198,15 @@ fn draw_terminal_too_small(frame: &mut Frame, model: &Model, area: Rect) {
         message_height,
     );
     let message = Paragraph::new(vec![
-        Line::from(Span::styled("Terminal too small", model.theme.error())),
+        Line::from(Span::styled("Terminal too small", theme.error())),
         Line::from(Span::styled(
             format!(
                 "Minimum: {MIN_TERMINAL_WIDTH}×{MIN_TERMINAL_HEIGHT}  Current: {}×{}",
                 area.width, area.height
             ),
-            model.theme.normal(),
+            theme.normal(),
         )),
-        Line::from(Span::styled(
-            "Increase the window size",
-            model.theme.normal(),
-        )),
+        Line::from(Span::styled("Increase the window size", theme.normal())),
     ])
     .alignment(Alignment::Center);
     frame.render_widget(message, message_area);

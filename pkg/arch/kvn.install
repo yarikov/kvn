@@ -38,10 +38,11 @@ refresh_system_integrations() {
     if [[ -e /run/kvn-sing-box-reboot-required ]]; then
         echo
         echo "======================================================================"
-        print_action_required "reboot before opening kvn"
+        print_action_required "reboot to finish the kvn upgrade"
         echo "======================================================================"
-        echo "The new kvn-sing-box group grants access to DNS settings. Opening kvn"
-        echo "before rebooting can trigger repeated password prompts."
+        echo "Save your work before rebooting. In the kvn Reboot required dialog,"
+        echo "press Enter to reboot or Esc to close."
+        echo "Connecting too early can trigger repeated password prompts."
         echo "Restarting the daemon alone will not activate the new group."
         echo "======================================================================"
         echo

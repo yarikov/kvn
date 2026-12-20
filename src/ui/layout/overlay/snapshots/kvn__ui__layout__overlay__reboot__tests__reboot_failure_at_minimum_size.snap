@@ -1,0 +1,20 @@
+---
+source: src/ui/layout/overlay/reboot.rs
+expression: "render_to_string(MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT, |frame|\n{ draw(frame, &Theme::default(), IconSet::Nerd, true); })"
+---
+┌ kvn ───────────────────────────────────────────────────────────────┐
+│                                                                    │
+│                                                                    │
+│          ┌──────────────────────────────────────────────┐          │
+│          │                Reboot required               │          │
+│          │                                              │          │
+│          │    Reboot your system to activate the new    │          │
+│          │    DNS permissions and finish the upgrade.   │          │
+│          │                                              │          │
+│          │ Reboot failed. Try again or reboot manually. │          │
+│          │                                              │          │
+│          │             󰌑 reboot · q/󱊷 close             │          │
+│          └──────────────────────────────────────────────┘          │
+│                                                                    │
+└────────────────────────────────────────────────────────────────────┘
+[70x15]

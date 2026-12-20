@@ -3,6 +3,7 @@ mod confirm_disable;
 pub(super) mod help;
 mod onboarding;
 pub(super) mod popup;
+pub(super) mod reboot;
 mod routing;
 mod routing_settings;
 mod settings_menu;
@@ -44,7 +45,16 @@ pub(super) fn overlay_footer(
     close: bool,
     back: bool,
 ) -> String {
-    let icons = icons(model.icon_set());
+    footer_with_icons(model.icon_set(), primary, close, back)
+}
+
+fn footer_with_icons(
+    icon_set: crate::config::profile::IconSet,
+    primary: Option<&str>,
+    close: bool,
+    back: bool,
+) -> String {
+    let icons = icons(icon_set);
     let mut actions = Vec::with_capacity(4);
     if let Some(primary) = primary {
         actions.push(format!("{} {primary}", icons.enter));

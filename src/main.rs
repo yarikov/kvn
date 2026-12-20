@@ -47,12 +47,6 @@ fn main() -> Result<()> {
     if cli.daemon {
         daemon::start()?;
     } else {
-        if !ipc::is_daemon_running() {
-            start_daemon()?;
-            if !ipc::wait_for_daemon(std::time::Duration::from_millis(2000)) {
-                anyhow::bail!("daemon failed to start within 2s; run `kvn doctor`");
-            }
-        }
         tui_client::run()?;
     }
 

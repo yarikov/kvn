@@ -17,12 +17,12 @@ export TERM=xterm-256color
 mkdir -p run usr/share/licenses/kvn-tui-bin
 refresh=current
 notice=$(post_install)
-[[ "$notice" == *"systemctl --user enable --now kvn.service"*"reboot once after setup"* && "$notice" != *"reboot before opening"* ]]
+[[ "$notice" == *"systemctl --user enable --now kvn.service"*"reboot once after setup"* && "$notice" != *"reboot to finish the kvn upgrade"* ]]
 
 for hook in post_install post_upgrade; do
     refresh=migrate
     notice=$("$hook")
-    [[ "$notice" == *$'\nACTION REQUIRED: reboot before opening kvn\n'* && "$notice" != *"systemctl --user restart"* ]]
+    [[ "$notice" == *$'\nACTION REQUIRED: reboot to finish the kvn upgrade\n'* && "$notice" != *"systemctl --user restart"* ]]
     refresh=current
     notice=$(post_install)
     [[ "$notice" == *"repeated password prompts"* && "$notice" != *"systemctl --user restart"* ]]
@@ -32,15 +32,15 @@ done
 touch usr/share/licenses/kvn-tui-bin/LICENSE
 refresh=migrate
 notice=$(post_upgrade)
-[[ "$notice" == *"yay -S kvn-bin"*"ACTION REQUIRED: reboot before opening kvn"* ]]
+[[ "$notice" == *"yay -S kvn-bin"*"ACTION REQUIRED: reboot to finish the kvn upgrade"* ]]
 rm run/kvn-sing-box-reboot-required
 refresh=current
 notice=$(post_upgrade)
-[[ "$notice" == *"systemctl --user restart kvn.service"* && "$notice" != *"reboot before opening"* ]]
+[[ "$notice" == *"systemctl --user restart kvn.service"* && "$notice" != *"reboot to finish the kvn upgrade"* ]]
 refresh=fail
 notice=$(post_upgrade)
 [[ "$notice" == *"kvn doctor"* && "$notice" != *"systemctl --user restart"* ]]
 
 notice_uses_color() { return 0; }
-notice=$(print_action_required 'reboot before opening kvn')
-[[ "$notice" == $'\033[1;31mACTION REQUIRED\033[0m: reboot before opening kvn' ]]
+notice=$(print_action_required 'reboot to finish the kvn upgrade')
+[[ "$notice" == $'\033[1;31mACTION REQUIRED\033[0m: reboot to finish the kvn upgrade' ]]

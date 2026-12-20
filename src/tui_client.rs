@@ -5,6 +5,7 @@ mod docs_preview;
 mod editor;
 mod handler;
 mod input;
+mod reboot;
 pub(crate) mod theme_watch;
 
 #[cfg(any(test, feature = "docs-preview"))]
@@ -111,6 +112,16 @@ fn reset_terminal_colors() {
 }
 
 pub fn run() -> Result<()> {
+    if reboot::required() {
+        return reboot::prompt();
+    }
+    if !crate::ipc::is_daemon_running() {
+        crate::start_daemon()?;
+        anyhow::ensure!(
+            crate::ipc::wait_for_daemon(Duration::from_secs(2)),
+            "daemon failed to start within 2s; run `kvn doctor`"
+        );
+    }
     let (mut client, initial_snapshot) = connect_to_current_daemon()?;
     crate::initialize_logging();
 
@@ -249,15 +260,7 @@ fn connect_to_current_daemon() -> Result<(IpcClient, crate::app::msg::StateSnaps
                 }
             );
         }
-        client
-            .send(&IpcCommand::Quit)
-            .context("Failed to ask outdated daemon to stop")?;
-        drop(client);
-        anyhow::ensure!(
-            crate::ipc::wait_for_daemon_exit(DAEMON_EXIT_TIMEOUT),
-            "outdated daemon did not stop within {}s",
-            DAEMON_EXIT_TIMEOUT.as_secs()
-        );
+        stop_daemon_and_wait(client)?;
         crate::start_current_daemon().context("Failed to start updated daemon")?;
         anyhow::ensure!(
             crate::ipc::wait_for_daemon(Duration::from_secs(5)),
@@ -266,6 +269,20 @@ fn connect_to_current_daemon() -> Result<(IpcClient, crate::app::msg::StateSnaps
     }
 
     unreachable!("daemon compatibility loop always returns or errors")
+}
+
+fn stop_daemon_and_wait(mut client: IpcClient) -> Result<()> {
+    let deadline = Instant::now() + DAEMON_EXIT_TIMEOUT;
+    client
+        .send_quit(deadline)
+        .context("Failed to ask the kvn daemon to stop")?;
+    drop(client);
+    anyhow::ensure!(
+        crate::ipc::wait_for_daemon_exit(deadline.saturating_duration_since(Instant::now())),
+        "kvn daemon did not stop within {}s",
+        DAEMON_EXIT_TIMEOUT.as_secs()
+    );
+    Ok(())
 }
 
 fn snapshot_is_compatible(value: &serde_json::Value) -> bool {
