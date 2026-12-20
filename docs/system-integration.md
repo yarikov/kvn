@@ -193,13 +193,18 @@ processes retain access to the helper. It copies the members to `kvn-sing-box`
 once. The old name disappears when kvn renames the group. Subsequent
 refreshes leave the two membership lists independent.
 
-**Reboot before opening kvn if the package asks you to.** The TUI may
-restart the old daemon and reconnect immediately. Until the new DNS group
-is active, polkit may prompt for a password several times. Restarting the
-daemon alone keeps the group list of the existing systemd user manager.
-During the split, kvn creates `/run/kvn-sing-box-reboot-required` so a switch from
-`kvn-tui-bin` to `kvn-bin` in the same boot repeats the warning. A reboot or
-`sudo kvn clean --polkit` clears the marker.
+During the split, kvn creates `/run/kvn-sing-box-reboot-required`. While this
+marker exists and your session is waiting for membership in `kvn-sing-box`,
+opening `kvn` shows **Reboot required**. Press `Enter` to run `systemctl reboot`.
+If the request fails, the prompt stays open so you can retry. Press `Esc`
+or `q` to exit without interrupting the running VPN. `Ctrl+C` stops the VPN
+and daemon. The omakvn widget can still control a running daemon directly
+while the prompt is open.
+
+Restarting the daemon alone keeps the group list of the existing systemd
+user manager. Connecting before the new group is active can trigger repeated
+password prompts. Switching from `kvn-tui-bin` to `kvn-bin` in the same boot
+repeats the package warning. A reboot or `sudo kvn clean --polkit` clears the marker.
 
 A manual Cargo build does not run the package hooks. To migrate only the
 integrations already installed, run the new binary from the repository root

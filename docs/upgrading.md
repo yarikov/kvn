@@ -7,7 +7,10 @@ yay -Syu
 ```
 
 > [!IMPORTANT]
-> If the package reports **reboot before opening kvn**, reboot first.
+> If the package asks you to reboot, save your work first. In the
+> **Reboot required** dialog, press `Enter` to reboot the system or
+> `Esc` or `q` to exit and keep the current VPN running. `Ctrl+C` stops the
+> VPN and daemon.
 > This also applies when switching AUR packages from `kvn-tui-bin` to
 > `kvn-bin`. Restarting the daemon alone leaves the new DNS group inactive
 > and reconnecting can trigger repeated password prompts.
@@ -110,8 +113,11 @@ the old group ID. Reboot once to activate the new DNS group in your session.
 If only one integration is installed, it keeps the old group ID.
 
 The kill switch keeps its current state and its boot setting. You can leave
-the VPN connected during the upgrade. If a reboot is required, wait until
-after rebooting to open `kvn`. Otherwise, open the updated TUI before toggling
+the VPN connected during the upgrade. If the new DNS group is pending,
+opening `kvn` shows **Reboot required**. Press `Enter` to reboot the system
+or `Esc` to close the dialog without restarting the daemon. `Ctrl+C` stops
+the VPN and daemon.
+Otherwise, open the updated TUI before toggling
 the kill switch because the old daemon checks the previous group name.
 
 For a manual Cargo installation, [refresh the installed integrations](system-integration.md#upgrading-from-kvn-tui)

@@ -238,9 +238,17 @@ when the new socket is unreachable. The protocol is in `src/ipc.rs`.
   `disable --support-prompt` carry a request id. Only the matching reply
   carries their result or error.
 
+Before starting or contacting a daemon, the TUI checks for the
+[upgrade reboot marker](system-integration.md#upgrading-from-kvn-tui) and
+pending membership in `kvn-sing-box`. When both are present it renders a
+local reboot prompt using the theme and icons from the current or legacy
+settings file. `Esc` and `q` leave the daemon and configuration untouched.
+`Ctrl+C` sends `Quit` directly to a running daemon through either socket and
+waits for shutdown without starting a replacement.
+
 Every snapshot carries the daemon's version and `IPC_VERSION`. When a package
 upgrade leaves an older daemon running, the TUI sends it `Quit`, waits up to
-five seconds for it to exit, starts the new daemon (through the unit for the
+15 seconds for it to exit, starts the new daemon (through the unit for the
 packaged binary, directly for other builds), and reconnects the profile that
 was connected. One-shot CLI commands do not restart it; they fail and ask the
 user to restart the daemon.

@@ -1,8 +1,11 @@
 # Command-line interface
 
-Running `kvn` without arguments opens the TUI, starting the background daemon
-first when it is not running. The `--daemon` flag runs the persistent
-background process; the other commands below run once and exit.
+Running `kvn` without arguments opens the TUI and starts the daemon if needed.
+If an upgrade requires a reboot to activate the new DNS group, the TUI shows
+**Reboot required** before starting or replacing the daemon. Press `Enter` to
+reboot the system, `Esc` or `q` to close the prompt, or `Ctrl+C` to stop the
+VPN and daemon. The `--daemon` flag runs the persistent background process.
+The other commands below run once and exit.
 
 The package also installs the legacy `kvn-tui` name. It still works, but every
 command run through it, except plain `kvn-tui`, `kvn-tui --daemon` and
