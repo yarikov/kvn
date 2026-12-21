@@ -3,7 +3,7 @@ members = ["xtask"]
 
 [package]
 name = "kvn"
-version = "0.39.1"
+version = "0.40.0"
 edition = "2024"
 authors = ["Dmitry Yarikov <dmitry@yarikov.com>"]
 description = "kvn — keyboard-first TUI for managing VPN connections"
