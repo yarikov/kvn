@@ -392,7 +392,8 @@ mod tests {
                 }
                 socket.send_to(&reply, peer).unwrap();
             });
-            let result = crate::singbox::bootstrap::check(&core, &profile, input, &|| false);
+            let result =
+                crate::singbox::bootstrap::check_with_mark(&core, &profile, input, None, &|| false);
             server.join().unwrap();
             assert_eq!(result.is_ok(), rcode == 0, "{result:?}");
         }

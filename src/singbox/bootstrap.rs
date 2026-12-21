@@ -16,17 +16,30 @@ pub(super) fn check(
     input: RoutingInput<'_>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
+    check_with_mark(core, profile, input, Some(666), cancelled)
+}
+
+pub(super) fn check_with_mark(
+    core: &Core,
+    profile: &Profile,
+    input: RoutingInput<'_>,
+    default_mark: Option<u32>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
     if profile.address.parse::<IpAddr>().is_ok() {
         return Ok(());
     }
     let (servers, tag) = bootstrap_dns(profile, input)?;
     let port = crate::net::allocate_loopback_port()?;
-    let config = json!({
+    let mut config = json!({
         "log":{"level":"warn"},
         "dns":{"servers":servers,"final":tag,"strategy":"ipv4_only"},
         "inbounds":[{"type":"direct","listen":"127.0.0.1","listen_port":port,"network":"tcp","override_port":53}],
-        "route":{"rules":[{"action":"hijack-dns"}],"default_mark":666,"auto_detect_interface":true}
+        "route":{"rules":[{"action":"hijack-dns"}],"auto_detect_interface":true}
     });
+    if let Some(mark) = default_mark {
+        config["route"]["default_mark"] = json!(mark);
+    }
     let runtime = crate::paths::ensure_runtime_dir()?;
     let path = tempfile::Builder::new()
         .prefix("bootstrap-")
