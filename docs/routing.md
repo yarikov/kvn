@@ -80,12 +80,14 @@ download fails, press `U` to retry or wait for the next scheduled update.
 
 ## Rule-sets and modes
 
-Use a [bundled template](../routing/) as a starting point for `routing.json`.
+Use a [template](../routing/) as a starting point for `routing.json`.
 To add a country, merge its missing `rule_sets` entries and Bypass mode
 into the existing file. **Replacing the file discards custom rules, modes
 and DNS presets.**
 
-[Global](../routing/global.json) · [RU](../routing/ru.json) · [CN](../routing/cn.json) · [IR](../routing/ir.json)
+[Global](../routing/global.json) · [RU (SagerNet, default)](../routing/ru.json) · [RU (runetfreedom)](../routing/ru-runetfreedom.json) · [CN](../routing/cn.json) · [IR](../routing/ir.json)
+
+### Custom modes
 
 - Declare each list under a unique lowercase tag with digits and internal
   hyphens allowed. Set `kind` to `geoip` or `geosite` and `url` to a unique

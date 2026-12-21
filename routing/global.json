@@ -9,7 +9,7 @@
       "dns": {
         "proxy": "cloudflare_doh",
         "direct": "cloudflare_doh",
-        "server_resolver": "cloudflare_doh",
+        "server_resolver": "google_doh",
         "fakeip_enabled": false
       },
       "rules": []

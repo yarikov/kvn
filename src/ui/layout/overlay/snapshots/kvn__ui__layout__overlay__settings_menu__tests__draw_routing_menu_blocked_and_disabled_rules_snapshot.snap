@@ -9,7 +9,7 @@ expression: "crate::test_helpers::snapshot_styles(&model,\ncrate::ui::layout::MI
 │ No sourc │                                             ┃ L from    │
 │clipboard │                     DNS                     ┃           │
 │          │   Proxy     ‹ Cloudflare DoH ›              ┃           │
-│          │   Bootstrap ‹ Cloudflare DoH ›              ┃           │
+│          │   Bootstrap ‹ Google DoH ›                  ┃           │
 │          │   Fake-IP   ‹ off ›                         │           │
 │          │                                             │           │
 │          │              Rules (top wins)               │           │

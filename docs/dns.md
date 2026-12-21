@@ -4,8 +4,9 @@ Open **Settings › Routing** with `Space r`. Select a mode, move to a DNS
 row with `j` / `k` and choose a provider with `h` / `l`. Press `Enter`
 to save or `Esc` to discard all changes.
 
-Each mode remembers its own providers. For example, you can change the
-resolver for domestic sites in Bypass RU without changing Global.
+kvn needs to find the VPN server before it can connect. Once connected,
+it can send site lookups through the VPN or directly. Each mode remembers
+your choices. You can use the same provider for all three roles.
 
 | Row | What it resolves | Usual path |
 |---|---|---|
@@ -16,13 +17,44 @@ resolver for domestic sites in Bypass RU without changing Global.
 Choose a Bootstrap provider reachable **before** the VPN connects. Direct
 is hidden when neither domain rules nor `final` use it. kvn keeps its value.
 
-See [DNS privacy](privacy.md#dns) for exceptions, including local resolvers,
-profiles without UDP and lookups triggered by IP rules.
+## Where DNS queries go
+
+In both examples, **Bootstrap** looks up `vpn.example.com` before the VPN
+connects. If your profile uses an IP address, kvn skips this lookup.
+
+### Global
+
+All site lookups go through the VPN, including `ozon.ru`.
+
+```mermaid
+flowchart LR
+    VPN["vpn.example.com"] --> B["Bootstrap"] -->|Outside VPN| G["Google DoH"]
+    RU["ozon.ru"] --> P["Proxy"]
+    GH["github.com"] --> P
+    P -->|Through VPN| C["Cloudflare DoH"]
+```
+
+### Bypass RU
+
+With the default Russian lists downloaded, `ozon.ru` matches the
+domain list and uses **Direct**. `github.com` still uses **Proxy**.
+
+```mermaid
+flowchart LR
+    VPN["vpn.example.com"] --> B["Bootstrap"] -->|Outside VPN| G["Google DoH"]
+    RU["ozon.ru"] --> D["Direct"] -->|Outside VPN| Y["Yandex DoH"]
+    GH["github.com"] --> P["Proxy"] -->|Through VPN| C["Cloudflare DoH"]
+```
+
+For domains outside the list, the DNS query goes through the VPN. If
+Cloudflare returns an address on the Russian IP list, the connection to
+that address goes directly. See [DNS privacy](privacy.md#dns) for exceptions.
 
 ## Choose a provider
 
-Global starts with Cloudflare DoH for all three roles. Bypass uses the
-same defaults except for Direct in RU (Yandex DoH) and CN (AliDNS DoH).
+All templates use Google DoH for Bootstrap and Cloudflare DoH for Proxy.
+Direct uses Cloudflare DoH except in Bypass RU (Yandex DoH) and
+Bypass CN (AliDNS DoH).
 
 | Built-in preset | Service | Address |
 |---|---|---|
