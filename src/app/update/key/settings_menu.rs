@@ -646,7 +646,10 @@ mod tests {
         let global = &edit.edited.mode("global").unwrap().dns;
         assert_eq!(global.proxy, "google_dot");
         assert_eq!(global.direct, "cloudflare_doh");
-        assert_eq!(global.server_resolver, "cloudflare_doh");
+        assert_eq!(
+            global.server_resolver,
+            edit.base.mode("global").unwrap().dns.server_resolver
+        );
         assert_eq!(edit.edited.mode("bypass_ru").unwrap().dns.direct, direct);
         assert_eq!(edit.selected_mode.as_deref(), Some("bypass_ru"));
         handle_key(&mut model, key('q'));

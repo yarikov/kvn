@@ -3057,7 +3057,7 @@ mod tests {
         assert_eq!(config["dns"]["final"], "proxy-quad9");
         let servers = config["dns"]["servers"].as_array().unwrap();
         assert_eq!(servers.last().unwrap()["detour"], "proxy");
-        assert_eq!(servers[0]["server"], "1.1.1.1");
+        assert_eq!(servers[0]["server"], "8.8.8.8");
     }
 
     #[test]

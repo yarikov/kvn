@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "rule_sets": {
+    "geoip-ru": {
+      "kind": "geoip",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geoip/geoip-ru.srs"
+    },
+    "geosite-category-ads-all": {
+      "kind": "geosite",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-category-ads-all.srs"
+    },
+    "geosite-ru-available-only-inside": {
+      "kind": "geosite",
+      "url": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/sing-box/rule-set-geosite/geosite-ru-available-only-inside.srs"
+    }
+  },
+  "modes": [
+    {
+      "id": "global",
+      "name": "Global",
+      "final": "proxy",
+      "dns": {
+        "proxy": "cloudflare_doh",
+        "direct": "cloudflare_doh",
+        "server_resolver": "google_doh",
+        "fakeip_enabled": false
+      },
+      "rules": []
+    },
+    {
+      "id": "bypass_ru",
+      "name": "Bypass RU",
+      "final": "proxy",
+      "dns": {
+        "proxy": "cloudflare_doh",
+        "direct": "yandex_doh",
+        "server_resolver": "google_doh",
+        "fakeip_enabled": false
+      },
+      "rules": [
+        {
+          "rule_set": "geosite-category-ads-all",
+          "route": "block"
+        },
+        {
+          "ip": "private",
+          "route": "direct"
+        },
+        {
+          "rule_set": "geosite-ru-available-only-inside",
+          "route": "direct",
+          "required": true
+        },
+        {
+          "rule_set": "geoip-ru",
+          "route": "direct",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

@@ -18,7 +18,7 @@ expression: "snapshot_terminal(&model, APP_WINDOW_COLS, APP_WINDOW_ROWS)"
 │                                │                     DNS                     │                                │
 │                                │   Proxy     ‹ Cloudflare DoH ›              │                                │
 │                                │   Direct    ‹ System local ›                │                                │
-│                                │   Bootstrap ‹ Cloudflare DoH ›              │                                │
+│                                │   Bootstrap ‹ Google DoH ›                  │                                │
 │                                │   Fake-IP   ‹ on ›                          │                                │
 │                                │   System local uses OS DNS outside VPN      │                                │
 │                                │   RU exit? Try Yandex DoH via VPN           │                                │

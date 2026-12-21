@@ -1115,6 +1115,7 @@ mod tests {
             assert_eq!(config.modes.len(), 1 + usize::from(direct.is_some()));
             for mode in &config.modes {
                 let mut expected = ModeDns::from(&DnsConfig::default());
+                expected.server_resolver = "google_doh".into();
                 if mode.id != GLOBAL_MODE_ID {
                     expected.direct = direct.unwrap().into();
                 }

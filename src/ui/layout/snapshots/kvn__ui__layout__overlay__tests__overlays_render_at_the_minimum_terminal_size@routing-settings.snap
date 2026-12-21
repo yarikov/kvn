@@ -9,7 +9,7 @@ expression: "snapshot_terminal(&model, MIN_TERMINAL_WIDTH, MIN_TERMINAL_HEIGHT)"
 │ └ Alpha     │                                        ┃ 1.1.1.1:443 │
 │             │                   DNS                  ┃             │
 │             │ Proxy     ‹ Cloudflare DoH ›           ┃             │
-│             │ Bootstrap ‹ Cloudflare DoH ›           ┃             │
+│             │ Bootstrap ‹ Google DoH ›               ┃             │
 │             │ Fake-IP   ‹ off ›                      ┃             │
 │             │                                        ┃             │
 │             │            Rules (top wins)            │             │
