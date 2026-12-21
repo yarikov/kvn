@@ -178,7 +178,9 @@ fn print_waybar_from_state(state: &AppState) {
 mod tests {
     use super::*;
     use crate::app::model::AppState;
-    use std::os::unix::process::CommandExt;
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, Stdio};
 
     #[test]
     fn clear_state_writes_disconnected() {
@@ -254,22 +256,20 @@ mod tests {
         let _config = crate::test_helpers::EnvVarGuard::set("XDG_CONFIG_HOME", config.path());
         let _runtime = crate::test_helpers::EnvVarGuard::set("XDG_RUNTIME_DIR", config.path());
 
-        let executable = config.path().join("sing-box");
-        std::fs::copy("/usr/bin/sleep", &executable).unwrap();
-        let mut child = std::process::Command::new(&executable)
-            .arg0("sleep")
-            .arg("30")
+        let mut child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf sing-box > /proc/self/comm && echo ready && read -r line",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut ready = String::new();
+        stdout.read_line(&mut ready).unwrap();
+        assert_eq!(ready, "ready\n");
         let pid = child.id();
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while !is_singbox_alive(pid) && Instant::now() < deadline {
-            std::thread::yield_now();
-        }
-        assert!(
-            is_singbox_alive(pid),
-            "spawned sing-box test process was not visible in /proc"
-        );
         write_state_to(
             &AppState {
                 connected: true,
@@ -281,8 +281,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(cleanup_stale_session().unwrap(), Some(pid));
-        child.wait().unwrap();
+        let stopped = cleanup_stale_session();
+        let status = child.wait().unwrap();
+        assert_eq!(stopped.unwrap(), Some(pid));
+        assert_eq!(status.signal(), Some(libc::SIGTERM));
         assert!(!is_singbox_alive(pid));
     }
 

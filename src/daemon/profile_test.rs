@@ -159,7 +159,10 @@ fn socks5_connect_latency(mut stream: TcpStream, probe: &url::Url) -> anyhow::Re
 
 fn probe_tls_connection(host: &str) -> anyhow::Result<rustls::ClientConnection> {
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder()
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let config = rustls::ClientConfig::builder_with_provider(provider.into())
+        .with_safe_default_protocol_versions()
+        .context("failed to configure connectivity probe TLS versions")?
         .with_root_certificates(roots)
         .with_no_client_auth();
     let server_name = rustls::pki_types::ServerName::try_from(host.to_owned())
@@ -175,7 +178,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn https_probe_initializes_with_default_crypto_provider() {
+    fn https_probe_initializes_with_aws_lc_rs() {
         probe_tls_connection("example.com").unwrap();
     }
 
