@@ -32,8 +32,13 @@ already include the command to enable it.
 | `/usr/lib/kvn/cores/<version>/libcronet.so` | `0644` | Library for sing-box |
 | `/usr/share/licenses/<package>/` | files `0644` | `LICENSE`, `sing-box` and `sing-box-source` |
 | `/usr/share/icons/hicolor/scalable/apps/kvn.svg` | `0644` | Application icon |
-| `/usr/share/omarchy/icons/{papercraft,arcade}/kvn.svg.tpl` | `0644` | Themed icons |
+| `/usr/share/kvn/icons/{papercraft,arcade}.svg.tpl` | `0644` | Icon templates updated by pacman |
+| `/usr/share/omarchy/icons/{papercraft,arcade}/kvn.svg.tpl` | symlink | Themed icons on Omarchy only |
 | `/var/lib/kvn/` | `0755` | Installation state and integration checksums |
+
+On installation and upgrade, kvn checks for `/usr/bin/omarchy` and links
+the templates into existing Papercraft and Arcade icon sets. It leaves
+custom icons in place. Removing the package removes only its own links.
 
 </details>
 

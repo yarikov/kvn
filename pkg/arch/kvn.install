@@ -1,3 +1,19 @@
+sync_omarchy_icons() {
+    local set template dir link
+    for set in papercraft arcade; do
+        template="/usr/share/kvn/icons/$set.svg.tpl"
+        dir="/usr/share/omarchy/icons/$set"
+        link="$dir/kvn.svg.tpl"
+        if [[ -x /usr/bin/omarchy && -d $dir && -f $template ]]; then
+            if [[ ! -e $link && ! -L $link ]]; then
+                ln -sT "$template" "$link"
+            fi
+        elif [[ -L $link && $(readlink "$link") == "$template" ]]; then
+            rm -- "$link"
+        fi
+    done
+}
+
 configure_sing_box_capabilities() {
     local core
     if ! core=$(readlink -e /usr/lib/kvn/cores/sing-box) ||
@@ -97,6 +113,7 @@ post_install() {
     [[ ! -d /var/lib/kvn ]] || first_install=0
     install -dm755 /var/lib/kvn
     remove_migration_baseline
+    sync_omarchy_icons
     configure_sing_box_capabilities
     if (( first_install )); then
         print_service_enable_notice
@@ -107,7 +124,12 @@ post_install() {
 
 post_upgrade() {
     remove_migration_baseline
+    sync_omarchy_icons
     configure_sing_box_capabilities
     print_aur_package_rename_notice
     refresh_system_integrations
+}
+
+post_remove() {
+    sync_omarchy_icons
 }
