@@ -43,6 +43,7 @@ chown -R "$user:$user" candidate
 (cd candidate && as_user makepkg --noconfirm)
 package=$(cd candidate && as_user makepkg --packagelist)
 pacman -U --noconfirm "$package"
+[[ ! -e /usr/share/omarchy ]]
 [[ ! -e /usr/bin/sing-box ]]
 getcap "$core" | grep -Fx "$core cap_net_admin,cap_net_raw=ep"
 

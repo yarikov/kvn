@@ -47,9 +47,6 @@ package() {
     printf 'sing-box %s\nhttps://github.com/SagerNet/sing-box/tree/v%s\n' \
         "$_sing_box_version" "$_sing_box_version" > "$pkgdir/usr/share/licenses/$pkgname/sing-box-source"
     install -Dm644 assets/icons/kvn.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/kvn.svg"
-    local set
-    for set in papercraft arcade; do
-        install -Dm644 "assets/icons/$set.svg.tpl" "$pkgdir/usr/share/omarchy/icons/$set/kvn.svg.tpl"
-    done
+    install -Dm644 -t "$pkgdir/usr/share/kvn/icons" assets/icons/{papercraft,arcade}.svg.tpl
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

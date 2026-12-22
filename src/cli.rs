@@ -1631,22 +1631,31 @@ esac
         }
     }
 
-    #[test]
-    fn package_notices_prioritize_reboot_until_the_next_boot() {
+    fn run_package_hook_test(script: &str) {
         let _lock = crate::test_helpers::ENV_LOCK.lock().unwrap();
         let root = tempfile::tempdir().unwrap();
         let installer = include_str!("../pkg/arch/kvn.install")
             .replace("/usr/bin/kvn refresh", "kvn refresh")
-            .replace("/usr/share/", "./usr/share/")
+            .replace("/usr/", &format!("{}/usr/", root.path().display()))
             .replace("/run/", "./run/")
             .replace("/var/lib/", "./var/lib/");
         let output = ProcessCommand::new("bash")
             .current_dir(root.path())
             .env("installer", installer)
-            .args(["-c", include_str!("../tests/package_notices.sh")])
+            .args(["-c", script])
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
+    }
+
+    #[test]
+    fn package_notices_prioritize_reboot_until_the_next_boot() {
+        run_package_hook_test(include_str!("../tests/package_notices.sh"));
+    }
+
+    #[test]
+    fn package_links_themed_icons_only_on_omarchy() {
+        run_package_hook_test(include_str!("../tests/package_icons.sh"));
     }
 
     #[test]
