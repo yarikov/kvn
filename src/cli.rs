@@ -1172,7 +1172,7 @@ esac
 
     #[test]
     fn version_via_clap() {
-        let cli = Cli::try_parse_from(["kvn-tui", "--version"]);
+        let cli = Cli::try_parse_from(["kvn", "--version"]);
         assert!(cli.is_err());
     }
 
@@ -1254,13 +1254,13 @@ esac
 
     #[test]
     fn waybar_status_flag_detected() {
-        let cli = Cli::parse_from(["kvn-tui", "--waybar-status"]);
+        let cli = Cli::parse_from(["kvn", "--waybar-status"]);
         assert!(cli.waybar_status);
     }
 
     #[test]
     fn setup_omarchy_option_detected() {
-        let cli = Cli::parse_from(["kvn-tui", "setup", "--omarchy"]);
+        let cli = Cli::parse_from(["kvn", "setup", "--omarchy"]);
         assert!(matches!(
             cli.command,
             Some(Command::Setup {
@@ -1404,7 +1404,7 @@ esac
 
     #[test]
     fn setup_polkit_option_detected() {
-        let cli = Cli::parse_from(["kvn-tui", "setup", "--polkit"]);
+        let cli = Cli::parse_from(["kvn", "setup", "--polkit"]);
         assert!(matches!(
             cli.command,
             Some(Command::Setup {
@@ -1417,7 +1417,7 @@ esac
 
     #[test]
     fn setup_killswitch_option_detected() {
-        let cli = Cli::parse_from(["kvn-tui", "setup", "--killswitch"]);
+        let cli = Cli::parse_from(["kvn", "setup", "--killswitch"]);
         assert!(matches!(
             cli.command,
             Some(Command::Setup {
@@ -1430,7 +1430,7 @@ esac
 
     #[test]
     fn setup_system_options_can_be_combined() {
-        let cli = Cli::parse_from(["kvn-tui", "setup", "--polkit", "--killswitch"]);
+        let cli = Cli::parse_from(["kvn", "setup", "--polkit", "--killswitch"]);
         assert!(matches!(
             cli.command,
             Some(Command::Setup {
@@ -1444,8 +1444,8 @@ esac
 
     #[test]
     fn setup_omarchy_conflicts_with_system_integrations() {
-        assert!(Cli::try_parse_from(["kvn-tui", "setup", "--omarchy", "--polkit"]).is_err());
-        assert!(Cli::try_parse_from(["kvn-tui", "setup", "--omarchy", "--killswitch"]).is_err());
+        assert!(Cli::try_parse_from(["kvn", "setup", "--omarchy", "--polkit"]).is_err());
+        assert!(Cli::try_parse_from(["kvn", "setup", "--omarchy", "--killswitch"]).is_err());
     }
 
     #[test]
@@ -1466,7 +1466,7 @@ esac
     #[test]
     fn refresh_takes_targets_and_if_outdated() {
         let cli = Cli::parse_from([
-            "kvn-tui",
+            "kvn",
             "refresh",
             "--killswitch",
             "--polkit",
@@ -1480,18 +1480,18 @@ esac
                 if_outdated: true,
             })
         ));
-        assert!(Cli::try_parse_from(["kvn-tui", "refresh"]).is_err());
-        assert!(Cli::try_parse_from(["kvn-tui", "refresh", "--if-outdated"]).is_err());
+        assert!(Cli::try_parse_from(["kvn", "refresh"]).is_err());
+        assert!(Cli::try_parse_from(["kvn", "refresh", "--if-outdated"]).is_err());
     }
 
     #[test]
     fn setup_requires_at_least_one_option() {
-        assert!(Cli::try_parse_from(["kvn-tui", "setup"]).is_err());
+        assert!(Cli::try_parse_from(["kvn", "setup"]).is_err());
     }
 
     #[test]
     fn clean_omarchy_option_detected() {
-        let cli = Cli::parse_from(["kvn-tui", "clean", "--omarchy"]);
+        let cli = Cli::parse_from(["kvn", "clean", "--omarchy"]);
         assert!(matches!(
             cli.command,
             Some(Command::Clean {
@@ -1507,7 +1507,7 @@ esac
 
     #[test]
     fn clean_omarchy_backups_option_detected() {
-        let cli = Cli::parse_from(["kvn-tui", "clean", "--omarchy-backups"]);
+        let cli = Cli::parse_from(["kvn", "clean", "--omarchy-backups"]);
         assert!(matches!(
             cli.command,
             Some(Command::Clean {
@@ -1520,7 +1520,7 @@ esac
 
     #[test]
     fn clean_system_options_can_be_combined() {
-        let cli = Cli::parse_from(["kvn-tui", "clean", "--polkit", "--killswitch"]);
+        let cli = Cli::parse_from(["kvn", "clean", "--polkit", "--killswitch"]);
         assert!(matches!(
             cli.command,
             Some(Command::Clean {
@@ -1538,17 +1538,15 @@ esac
     fn clean_omarchy_conflicts_with_system_cleanup() {
         for omarchy in ["--omarchy", "--omarchy-backups"] {
             for other in ["--polkit", "--killswitch", "--all"] {
-                assert!(Cli::try_parse_from(["kvn-tui", "clean", omarchy, other]).is_err());
+                assert!(Cli::try_parse_from(["kvn", "clean", omarchy, other]).is_err());
             }
         }
-        assert!(
-            Cli::try_parse_from(["kvn-tui", "clean", "--omarchy", "--omarchy-backups"]).is_err()
-        );
+        assert!(Cli::try_parse_from(["kvn", "clean", "--omarchy", "--omarchy-backups"]).is_err());
     }
 
     #[test]
     fn clean_all_parses_alone_with_optional_yes() {
-        let cli = Cli::parse_from(["kvn-tui", "clean", "--all", "--yes"]);
+        let cli = Cli::parse_from(["kvn", "clean", "--all", "--yes"]);
         assert!(matches!(
             cli.command,
             Some(Command::Clean {
@@ -1558,14 +1556,14 @@ esac
             })
         ));
         for other in ["--omarchy", "--polkit", "--killswitch"] {
-            assert!(Cli::try_parse_from(["kvn-tui", "clean", "--all", other]).is_err());
+            assert!(Cli::try_parse_from(["kvn", "clean", "--all", other]).is_err());
         }
-        assert!(Cli::try_parse_from(["kvn-tui", "clean", "--polkit", "--yes"]).is_err());
+        assert!(Cli::try_parse_from(["kvn", "clean", "--polkit", "--yes"]).is_err());
     }
 
     #[test]
     fn clean_requires_at_least_one_option() {
-        assert!(Cli::try_parse_from(["kvn-tui", "clean"]).is_err());
+        assert!(Cli::try_parse_from(["kvn", "clean"]).is_err());
     }
 
     #[test]
@@ -1797,13 +1795,13 @@ esac
 
     #[test]
     fn daemon_flag_detected() {
-        let cli = Cli::parse_from(["kvn-tui", "--daemon"]);
+        let cli = Cli::parse_from(["kvn", "--daemon"]);
         assert!(cli.daemon);
     }
 
     #[test]
     fn doctor_subcommand_detected() {
-        let cli = Cli::parse_from(["kvn-tui", "doctor"]);
+        let cli = Cli::parse_from(["kvn", "doctor"]);
         assert!(matches!(cli.command, Some(Command::Doctor)));
     }
 
@@ -1811,7 +1809,7 @@ esac
     fn docs_preview_subcommand_is_parseable_but_hidden() {
         use clap::CommandFactory;
 
-        let cli = Cli::parse_from(["kvn-tui", "docs-preview", "--theme", "tokyo-night"]);
+        let cli = Cli::parse_from(["kvn", "docs-preview", "--theme", "tokyo-night"]);
         assert!(matches!(
             cli.command,
             Some(Command::DocsPreview { theme }) if theme == "tokyo-night"
@@ -1822,25 +1820,25 @@ esac
 
     #[test]
     fn ipc_subcommands_detected() {
-        let cli = Cli::parse_from(["kvn-tui", "status", "--json"]);
+        let cli = Cli::parse_from(["kvn", "status", "--json"]);
         assert!(matches!(cli.command, Some(Command::Status { json: true })));
-        let cli = Cli::parse_from(["kvn-tui", "status"]);
+        let cli = Cli::parse_from(["kvn", "status"]);
         assert!(matches!(cli.command, Some(Command::Status { json: false })));
-        let cli = Cli::parse_from(["kvn-tui", "connect", "Work"]);
+        let cli = Cli::parse_from(["kvn", "connect", "Work"]);
         assert!(matches!(
             cli.command,
             Some(Command::Connect { profile }) if profile == "Work"
         ));
         assert!(matches!(
-            Cli::parse_from(["kvn-tui", "disconnect"]).command,
+            Cli::parse_from(["kvn", "disconnect"]).command,
             Some(Command::Disconnect)
         ));
         assert!(matches!(
-            Cli::parse_from(["kvn-tui", "reconnect"]).command,
+            Cli::parse_from(["kvn", "reconnect"]).command,
             Some(Command::Reconnect)
         ));
         assert!(matches!(
-            Cli::parse_from(["kvn-tui", "toggle"]).command,
+            Cli::parse_from(["kvn", "toggle"]).command,
             Some(Command::Toggle)
         ));
     }

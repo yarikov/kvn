@@ -426,7 +426,7 @@ mod tests {
 
     #[test]
     fn normalized_log_level_falls_back_to_info_on_garbage() {
-        for bad in ["verbose", "", "INFO", "fatal", "panic", "kvn_tui=debug"] {
+        for bad in ["verbose", "", "INFO", "fatal", "panic", "kvn=debug"] {
             assert_eq!(normalized_log_level(bad), "info");
         }
     }

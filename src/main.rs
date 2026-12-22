@@ -156,11 +156,11 @@ mod tests {
 
     #[test]
     fn executable_path_comparison_handles_identical_missing_paths() {
-        let path = Path::new("/definitely/missing/kvn-tui");
+        let path = Path::new("/definitely/missing/kvn");
         assert!(paths_refer_to_same_file(path, path));
         assert!(!paths_refer_to_same_file(
             path,
-            Path::new("/another/missing/kvn-tui")
+            Path::new("/another/missing/kvn")
         ));
     }
 
@@ -178,7 +178,7 @@ mod tests {
     fn logging_subscriber_falls_back_to_info_for_invalid_levels() {
         let _lock = ENV_LOCK.lock().unwrap();
         let _env = EnvVarGuard::remove("RUST_LOG");
-        for level in ["verbose", "", "INFO ", "kvn_tui=debug"] {
+        for level in ["verbose", "", "INFO ", "kvn=debug"] {
             let (subscriber, invalid_level) = logging_subscriber(level);
             assert_eq!(invalid_level, Some(level));
             with_default(subscriber, || {
